@@ -64,7 +64,7 @@
                               Width="14" Height="14" Stretch="Uniform" Margin="0,0,8,0" VerticalAlignment="Center" />
                         <TextBlock Text="DNS Changer &amp; Anti-Sanction Tool" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
                         <Border Background="#1E3A5F" BorderBrush="#2563EB" BorderThickness="1" CornerRadius="3" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="v2.2.1" FontSize="10" FontWeight="SemiBold" Foreground="#93C5FD" />
+                            <TextBlock Text="v2.2.2" FontSize="10" FontWeight="SemiBold" Foreground="#93C5FD" />
                         </Border>
                         <TextBlock Text="— تغییردهنده DNS و ابزار رفع تحریم ویندوز" FlowDirection="RightToLeft" FontSize="11" Foreground="{StaticResource TextTertiary}" Margin="8,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
