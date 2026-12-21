@@ -34,7 +34,7 @@ namespace DNSChangerApp.Models
         public long LatencyMs
         {
             get => _latencyMs;
-            set { if (_latencyMs != value) { _latencyMs = value; OnPropertyChanged(); } }
+            set { if (_latencyMs != value) { _latencyMs = value; OnPropertyChanged(); UpdateStatus(); } }
         }
 
         public bool HttpOk

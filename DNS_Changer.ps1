@@ -1,7 +1,7 @@
 # PowerShell UTF-8 Output Setup
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::InputEncoding  = [System.Text.Encoding]::UTF8
-try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls11 -bor [Net.SecurityProtocolType]::Tls } catch {}
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 12288 } catch { try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {} }
 [Net.ServicePointManager]::DefaultConnectionLimit = 100
 
 $Host.UI.RawUI.WindowTitle = "1-Click DNS Changer & System DNS Verifier (2026)"
@@ -14,6 +14,7 @@ $Host.UI.RawUI.WindowTitle = "1-Click DNS Changer & System DNS Verifier (2026)"
 $script:dnsList = @(
     # --- Iranian Anti-Sanction & Gaming DNS ---
     @{ Id = 1;  Name = "Shecan"; Primary = "178.22.122.100"; Secondary = "185.51.200.2"; Type = "Anti-Sanction"; Cat = "Websites & Launchers"; Doh = "https://free.shecan.ir/dns-query"; DohOnly = $false },
+    @{ Id = 50; Name = "Shecan Pro"; Primary = "178.22.122.101"; Secondary = "185.51.200.1"; Type = "Anti-Sanction"; Cat = "Shecan Pro (Requires Account & IP Registration)"; Doh = $null; DohOnly = $false; RequiresAccount = $true },
     @{ Id = 2;  Name = "Radar Game"; Primary = "10.202.10.10"; Secondary = "10.202.10.11"; Type = "Anti-Sanction"; Cat = "Gaming / Ping (Xbox & PC)"; Doh = $null; DohOnly = $false },
     @{ Id = 3;  Name = "Electro"; Primary = "78.157.42.100"; Secondary = "78.157.42.101"; Type = "Anti-Sanction"; Cat = "Gaming / Matchmaking (Steam/PS)"; Doh = $null; DohOnly = $false },
     @{ Id = 4;  Name = "Begzar (Server 1)"; Primary = "185.55.226.26"; Secondary = "185.55.225.25"; Type = "Anti-Sanction"; Cat = "Game Downloads & PC Loading"; Doh = $null; DohOnly = $false },
@@ -21,7 +22,7 @@ $script:dnsList = @(
     @{ Id = 6;  Name = "403 Online"; Primary = "10.202.10.202"; Secondary = "10.202.10.102"; Type = "Anti-Sanction"; Cat = "Developer Tools & Libraries"; Doh = "https://dns.403.online/dns-query"; DohOnly = $false },
     @{ Id = 7;  Name = "Vanilla"; Primary = "10.139.177.21"; Secondary = "10.139.177.22"; Type = "Anti-Sanction"; Cat = "Downloads & Blocked Services"; Doh = $null; DohOnly = $false },
     @{ Id = 8;  Name = "HostIran (Server 1)"; Primary = "172.29.0.100"; Secondary = "172.29.2.100"; Type = "Anti-Sanction"; Cat = "Websites & Mobile Apps"; Doh = $null; DohOnly = $false },
-    @{ Id = 9;  Name = "HostIran (Server 2)"; Primary = "172.28.2.100"; Secondary = "179.29.0.100"; Type = "Anti-Sanction"; Cat = "Websites & Mobile Apps (Cloud)"; Doh = $null; DohOnly = $false },
+    @{ Id = 9;  Name = "HostIran (Server 2)"; Primary = "172.28.2.100"; Secondary = "172.29.0.100"; Type = "Anti-Sanction"; Cat = "Websites & Mobile Apps (Cloud)"; Doh = $null; DohOnly = $false },
     @{ Id = 10; Name = "Shelter"; Primary = "94.103.125.157"; Secondary = "94.103.125.158"; Type = "Anti-Sanction"; Cat = "Online Gaming Connection"; Doh = $null; DohOnly = $false },
     @{ Id = 11; Name = "Beshkan"; Primary = "181.41.194.177"; Secondary = "181.41.194.186"; Type = "Anti-Sanction"; Cat = "Adobe, Nvidia, Unity, Intel"; Doh = $null; DohOnly = $false },
 
@@ -235,7 +236,7 @@ function Test-SanctionedServices {
         # Each runspace starts with default TLS settings; without this, PowerShell 5.1
         # negotiates TLS 1.0 and every modern HTTPS host would be reported as failed.
         try {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls11 -bor [Net.SecurityProtocolType]::Tls
+            try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 12288 } catch { try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {} }
         } catch {}
         . ([scriptblock]::Create($fnResolve))
         . ([scriptblock]::Create($fnTest))
@@ -313,7 +314,18 @@ function Verify-SystemDns {
             $joined = $dnsAddrs -join ', '
             Write-Host ("Active System DNS   : {0}" -f $joined) -ForegroundColor Green
 
-            $match = $script:dnsList | Where-Object { $_.Primary -in $dnsAddrs -or ($_.Secondary -and $_.Secondary -in $dnsAddrs) } | Select-Object -First 1
+            $match = $null
+            if ($dnsAddrs.Count -ge 2) {
+                $match = $script:dnsList | Where-Object { $_.Primary -eq $dnsAddrs[0] -and $_.Secondary -eq $dnsAddrs[1] } | Select-Object -First 1
+            } elseif ($dnsAddrs.Count -eq 1) {
+                $match = $script:dnsList | Where-Object { $_.Primary -eq $dnsAddrs[0] -and [string]::IsNullOrWhiteSpace($_.Secondary) } | Select-Object -First 1
+            }
+            if (-not $match) {
+                $match = $script:dnsList | Where-Object { $_.Primary -in $dnsAddrs } | Select-Object -First 1
+            }
+            if (-not $match) {
+                $match = $script:dnsList | Where-Object { $_.Secondary -and $_.Secondary -in $dnsAddrs } | Select-Object -First 1
+            }
             if ($match) {
                 $typeTag = if ($match.Type -eq "Anti-Sanction") { "[Anti-Sanction / Iran Geo-Bypass]" } else { "[$($match.Type)]" }
                 Write-Host ("Identified Service  : {0} {1}" -f $match.Name, $typeTag) -ForegroundColor Magenta
@@ -357,7 +369,7 @@ function Test-AllDns {
             param($dns)
             # Runspaces do not inherit TLS settings; required for the DoH (HTTPS) probe below.
             try {
-                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls11 -bor [Net.SecurityProtocolType]::Tls
+                try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 12288 } catch { try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {} }
             } catch {}
 
             function Ping-IP ($ip) {
@@ -382,6 +394,7 @@ function Test-AllDns {
 
             function Test-Udp53 ($ip) {
                 if ([string]::IsNullOrWhiteSpace($ip)) { return $false }
+                $client = $null
                 try {
                     $client = New-Object System.Net.Sockets.UdpClient
                     $client.Client.SendTimeout = 1200
@@ -395,10 +408,16 @@ function Test-AllDns {
                     [void]$client.Send($query, $query.Length)
                     $ep = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any, 0)
                     $resp = $client.Receive([ref]$ep)
-                    $client.Close()
-                    return ($resp.Length -gt 12)
+                    if ($null -eq $resp -or $resp.Length -lt 12) { return $false }
+                    $txOk = ($resp[0] -eq 0x12 -and $resp[1] -eq 0x34)
+                    $isResp = (($resp[2] -band 0x80) -ne 0)
+                    $rcodeOk = (($resp[3] -band 0x0F) -eq 0)
+                    $anCount = (([int]$resp[6] -shl 8) -bor [int]$resp[7])
+                    return ($txOk -and $isResp -and $rcodeOk -and $anCount -gt 0)
                 } catch {
                     return $false
+                } finally {
+                    if ($null -ne $client) { $client.Close() }
                 }
             }
 
@@ -452,6 +471,7 @@ function Test-AllDns {
                 Cat = $dns.Cat
                 Doh = $dns.Doh
                 DohOnly = $dns.DohOnly
+                RequiresAccount = [bool]$dns.RequiresAccount
                 DohStatus = $doh
             }
         }
@@ -588,7 +608,7 @@ function Set-FastestDns {
         Write-Host "Please run the ping test first." -ForegroundColor Red
         return
     }
-    $candidates = $script:lastResults | Where-Object { -not $_.DohOnly }
+    $candidates = $script:lastResults | Where-Object { -not $_.DohOnly -and -not $_.RequiresAccount }
     $top = $candidates | Where-Object { $_.BestPing -lt 9999 -and $_.IsWorking } | Select-Object -First 1
     if (-not $top) { $top = $candidates | Where-Object { $_.BestPing -lt 9999 } | Select-Object -First 1 }
     if ($top) {
@@ -637,6 +657,12 @@ while ($true) {
                     Write-Host ("WARNING: {0} does NOT answer plain DNS on UDP/53." -f $target.Name) -ForegroundColor Yellow
                     Write-Host ("         Use its DoH template instead: {0}" -f $target.Doh) -ForegroundColor Yellow
                     $go = (Read-Host "Apply the IP anyway? (y/N)").Trim().ToUpper()
+                    if ($go -ne "Y") { continue }
+                }
+                if ($target.RequiresAccount) {
+                    Write-Host ""
+                    Write-Host ("WARNING: {0} requires an active subscription and IP registration in the provider panel." -f $target.Name) -ForegroundColor Yellow
+                    $go = (Read-Host "Apply it anyway? (y/N)").Trim().ToUpper()
                     if ($go -ne "Y") { continue }
                 }
                 Apply-Dns $target.Primary $target.Secondary $target.Name

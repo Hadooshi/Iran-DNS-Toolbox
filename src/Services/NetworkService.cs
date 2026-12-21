@@ -4,12 +4,16 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using DNSChangerApp.Models;
+using Microsoft.Win32;
 
 namespace DNSChangerApp.Services
 {
@@ -26,16 +30,17 @@ namespace DNSChangerApp.Services
         public string StatusFg => IsUp ? "#34D399" : "#888888";
     }
 
-    public class VerificationResult
+    public class AdapterDnsStatus
     {
-        public string AdapterName { get; set; } = string.Empty;
-        public string ActiveDnsList { get; set; } = string.Empty;
-        public string IdentifiedService { get; set; } = string.Empty;
-        public bool GoogleResolved { get; set; }
-        public string GoogleIp { get; set; } = string.Empty;
-        public bool SanctionedSiteResolved { get; set; }
-        public string SanctionedSiteIp { get; set; } = string.Empty;
-        public string Message { get; set; } = string.Empty;
+        public List<string> Addresses { get; set; } = new();
+        public bool IsDhcp { get; set; } = true;
+    }
+
+    public class SystemProxyStatus
+    {
+        public bool IsEnabled { get; set; }
+        public string Server { get; set; } = string.Empty;
+        public string AutoConfigUrl { get; set; } = string.Empty;
     }
 
     public class CustomDnsRecord
@@ -49,6 +54,8 @@ namespace DNSChangerApp.Services
 
     public static class NetworkService
     {
+        private const ushort DnsQueryTransactionId = 0x1234;
+
         private static readonly byte[] DnsQueryPayload = new byte[]
         {
             0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -56,54 +63,238 @@ namespace DNSChangerApp.Services
             0x00, 0x01, 0x00, 0x01
         };
 
-        public static List<NetworkAdapterInfo> GetPhysicalAdapters()
+        private static readonly string[] GeoBlockIndicators = new[]
         {
-            var list = new List<NetworkAdapterInfo>();
+            "403. That's an error",
+            "does not have permission",
+            "isn't currently supported in your country",
+            "not available in your country",
+            "unsupported country"
+        };
+
+        private const int INTERNET_OPTION_SETTINGS_CHANGED = 39;
+        private const int INTERNET_OPTION_REFRESH = 37;
+
+        [DllImport("wininet.dll", SetLastError = true)]
+        private static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int dwBufferLength);
+
+        private static readonly string[] VirtualOrVpnKeywords = new[]
+        {
+            "virtual", "hyper-v", "vethernet", "vmware", "virtualbox", "vbox",
+            "openvpn", "nord", "wireguard", "tap-", "tap windows", "wintun",
+            "tailscale", "zerotier", "hamachi", "wi-fi direct", "radmin", "warp",
+            "loopback", "pseudo", "km-test", "bluetooth", "tunnel", "vpn", "dco"
+        };
+
+        private static readonly string[] VpnOnlyKeywords = new[]
+        {
+            "openvpn", "nord", "wireguard", "tap", "wintun", "tailscale", "zerotier",
+            "warp", "vpn", "dco", "tunnel", "cisco anyconnect", "fortinet", "proton",
+            "mullvad", "outline", "nekobox", "sing-box", "clash", "v2ray"
+        };
+
+        private static readonly SemaphoreSlim _testThrottle = new(16, 16);
+        private static readonly object _pathLock = new();
+        private static string? _cachedCustomDnsPath;
+
+        public static bool IsValidIpv4(string? ip)
+        {
+            if (string.IsNullOrWhiteSpace(ip)) return false;
+            string trimmed = ip.Trim();
+            if (!IPAddress.TryParse(trimmed, out var parsed)) return false;
+            if (parsed.AddressFamily != AddressFamily.InterNetwork) return false;
+            return string.Equals(parsed.ToString(), trimmed, StringComparison.Ordinal);
+        }
+
+        public static string EscapePowerShellSingleQuoted(string value)
+        {
+            return (value ?? string.Empty).Replace("'", "''");
+        }
+
+        private static bool IsValidAdapterName(string? name)
+        {
+            return !string.IsNullOrWhiteSpace(name) && name.IndexOfAny(new[] { '\r', '\n', '\0' }) < 0;
+        }
+
+        private static (bool Exited, int ExitCode, string StdOut, string StdErr) RunProcess(
+            string fileName,
+            IEnumerable<string> arguments,
+            int timeoutMs,
+            bool useUtf8 = false)
+        {
             try
             {
-                // Run PowerShell to get physical adapters
                 var psi = new ProcessStartInfo
                 {
-                    FileName = "powershell.exe",
-                    Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"Get-NetAdapter | Where-Object { $_.HardwareInterface -eq $true } | Select-Object Name, InterfaceDescription, Status | ConvertTo-Json -Compress\"",
+                    FileName = fileName,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
 
-                using var proc = Process.Start(psi);
-                if (proc != null)
+                if (useUtf8)
                 {
-                    string output = proc.StandardOutput.ReadToEnd().Trim();
-                    proc.WaitForExit(4000);
+                    psi.StandardOutputEncoding = Encoding.UTF8;
+                    psi.StandardErrorEncoding = Encoding.UTF8;
+                }
 
-                    if (!string.IsNullOrWhiteSpace(output))
+                foreach (var arg in arguments)
+                {
+                    psi.ArgumentList.Add(arg);
+                }
+
+                using var proc = Process.Start(psi);
+                if (proc == null)
+                {
+                    return (false, -1, string.Empty, "Failed to start process");
+                }
+
+                var stdOutTask = proc.StandardOutput.ReadToEndAsync();
+                var stdErrTask = proc.StandardError.ReadToEndAsync();
+
+                bool exited = proc.WaitForExit(timeoutMs);
+                if (!exited)
+                {
+                    try { proc.Kill(entireProcessTree: true); } catch { }
+                    try { proc.WaitForExit(1000); } catch { }
+                    return (false, -1, string.Empty, "Process timed out");
+                }
+
+                Task.WaitAll(new Task[] { stdOutTask, stdErrTask }, 2000);
+                string stdout = stdOutTask.IsCompletedSuccessfully ? stdOutTask.Result : string.Empty;
+                string stderr = stdErrTask.IsCompletedSuccessfully ? stdErrTask.Result : string.Empty;
+
+                return (true, proc.ExitCode, stdout, stderr);
+            }
+            catch (Exception ex)
+            {
+                return (false, -1, string.Empty, ex.Message);
+            }
+        }
+
+        private static (bool Exited, int ExitCode, string StdOut, string StdErr) RunPowerShell(string script, int timeoutMs)
+        {
+            string fullScript = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " + script;
+            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(fullScript));
+
+            return RunProcess(
+                "powershell.exe",
+                new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded },
+                timeoutMs,
+                useUtf8: true);
+        }
+
+        public static bool IsVirtualOrVpnAdapter(string? name, string? description)
+        {
+            string combined = $"{name} {description}";
+            foreach (var kw in VirtualOrVpnKeywords)
+            {
+                if (combined.Contains(kw, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool IsPhysicalInterfaceType(NetworkInterfaceType type)
+        {
+            return type == NetworkInterfaceType.Ethernet ||
+                   type == NetworkInterfaceType.FastEthernetT ||
+                   type == NetworkInterfaceType.GigabitEthernet ||
+                   type == NetworkInterfaceType.Wireless80211;
+        }
+
+        public static List<NetworkAdapterInfo> GetActiveVpnAdapters()
+        {
+            var vpns = new List<NetworkAdapterInfo>();
+            try
+            {
+                foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (nic.OperationalStatus != OperationalStatus.Up) continue;
+                    if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+
+                    string combined = $"{nic.Name} {nic.Description}";
+                    if (combined.Contains("vethernet", StringComparison.OrdinalIgnoreCase) ||
+                        combined.Contains("hyper-v", StringComparison.OrdinalIgnoreCase) ||
+                        combined.Contains("wi-fi direct", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (output.StartsWith("["))
+                        continue;
+                    }
+
+                    bool isVpnType = (int)nic.NetworkInterfaceType == 53 ||
+                                     nic.NetworkInterfaceType == NetworkInterfaceType.Tunnel;
+                    bool matchesVpnName = VpnOnlyKeywords.Any(kw =>
+                        combined.Contains(kw, StringComparison.OrdinalIgnoreCase));
+
+                    if (isVpnType || matchesVpnName)
+                    {
+                        vpns.Add(new NetworkAdapterInfo
                         {
-                            var items = JsonSerializer.Deserialize<List<JsonElement>>(output);
-                            if (items != null)
+                            Name = nic.Name,
+                            InterfaceDescription = nic.Description,
+                            Status = "Up",
+                            IsPhysical = false
+                        });
+                    }
+                }
+            }
+            catch { }
+            return vpns;
+        }
+
+        public static List<NetworkAdapterInfo> GetPhysicalAdapters()
+        {
+            var list = new List<NetworkAdapterInfo>();
+            try
+            {
+                var res = RunPowerShell(
+                    "Get-NetAdapter | Where-Object { $_.HardwareInterface -eq $true } | Select-Object Name, InterfaceDescription, Status | ConvertTo-Json -Compress",
+                    12000);
+
+                string output = res.StdOut.Trim();
+                if (res.Exited && !string.IsNullOrWhiteSpace(output))
+                {
+                    if (output.StartsWith("["))
+                    {
+                        var items = JsonSerializer.Deserialize<List<JsonElement>>(output);
+                        if (items != null)
+                        {
+                            foreach (var item in items)
                             {
-                                foreach (var item in items)
+                                string name = item.TryGetProperty("Name", out var n) ? n.GetString() ?? "" : "";
+                                string desc = item.TryGetProperty("InterfaceDescription", out var d) ? d.GetString() ?? "" : "";
+                                string status = item.TryGetProperty("Status", out var s) ? s.GetString() ?? "Unknown" : "Unknown";
+
+                                if (IsVirtualOrVpnAdapter(name, desc)) continue;
+
+                                list.Add(new NetworkAdapterInfo
                                 {
-                                    list.Add(new NetworkAdapterInfo
-                                    {
-                                        Name = item.GetProperty("Name").GetString() ?? "",
-                                        InterfaceDescription = item.GetProperty("InterfaceDescription").GetString() ?? "",
-                                        Status = item.GetProperty("Status").GetString() ?? "Unknown"
-                                    });
-                                }
+                                    Name = name,
+                                    InterfaceDescription = desc,
+                                    Status = status,
+                                    IsPhysical = true
+                                });
                             }
                         }
-                        else if (output.StartsWith("{"))
+                    }
+                    else if (output.StartsWith("{"))
+                    {
+                        var item = JsonSerializer.Deserialize<JsonElement>(output);
+                        string name = item.TryGetProperty("Name", out var n) ? n.GetString() ?? "" : "";
+                        string desc = item.TryGetProperty("InterfaceDescription", out var d) ? d.GetString() ?? "" : "";
+                        string status = item.TryGetProperty("Status", out var s) ? s.GetString() ?? "Unknown" : "Unknown";
+
+                        if (!IsVirtualOrVpnAdapter(name, desc))
                         {
-                            var item = JsonSerializer.Deserialize<JsonElement>(output);
                             list.Add(new NetworkAdapterInfo
                             {
-                                Name = item.GetProperty("Name").GetString() ?? "",
-                                InterfaceDescription = item.GetProperty("InterfaceDescription").GetString() ?? "",
-                                Status = item.GetProperty("Status").GetString() ?? "Unknown"
+                                Name = name,
+                                InterfaceDescription = desc,
+                                Status = status,
+                                IsPhysical = true
                             });
                         }
                     }
@@ -111,89 +302,129 @@ namespace DNSChangerApp.Services
             }
             catch { }
 
-            // Fallback: Use .NET NetworkInterface if PowerShell didn't return
+            // Fallback: Use .NET NetworkInterface if PowerShell didn't return any physical adapter
             if (list.Count == 0)
             {
-                foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+                try
                 {
-                    if (nic.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
-                        nic.NetworkInterfaceType != NetworkInterfaceType.Tunnel &&
-                        !nic.Description.Contains("Virtual", StringComparison.OrdinalIgnoreCase) &&
-                        !nic.Description.Contains("Nord", StringComparison.OrdinalIgnoreCase) &&
-                        !nic.Description.Contains("TAP", StringComparison.OrdinalIgnoreCase))
+                    foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
                     {
+                        if (!IsPhysicalInterfaceType(nic.NetworkInterfaceType)) continue;
+                        if (IsVirtualOrVpnAdapter(nic.Name, nic.Description)) continue;
+
                         list.Add(new NetworkAdapterInfo
                         {
                             Name = nic.Name,
                             InterfaceDescription = nic.Description,
-                            Status = nic.OperationalStatus == OperationalStatus.Up ? "Up" : "Down"
+                            Status = nic.OperationalStatus == OperationalStatus.Up ? "Up" : "Down",
+                            IsPhysical = true
                         });
                     }
                 }
+                catch { }
             }
 
             // Order Up adapters first
             return list.OrderByDescending(a => a.Status.Equals("Up", StringComparison.OrdinalIgnoreCase)).ToList();
         }
 
-        public static List<string> GetCurrentDns(string adapterName)
+        public static AdapterDnsStatus GetAdapterDnsStatus(string adapterName)
         {
-            var addresses = new List<string>();
+            var status = new AdapterDnsStatus();
+            if (!IsValidAdapterName(adapterName)) return status;
+
+            // Fast native .NET + Registry read (~2ms, works even for Disconnected adapters)
             try
             {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "powershell.exe",
-                    Arguments = $"-NoProfile -ExecutionPolicy Bypass -Command \"(Get-DnsClientServerAddress -InterfaceAlias '{adapterName}' -AddressFamily IPv4).ServerAddresses\"",
-                    RedirectStandardOutput = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
+                var nic = NetworkInterface.GetAllNetworkInterfaces()
+                    .FirstOrDefault(n => n.Name.Equals(adapterName, StringComparison.OrdinalIgnoreCase));
 
-                using var proc = Process.Start(psi);
-                if (proc != null)
+                if (nic != null)
                 {
-                    string output = proc.StandardOutput.ReadToEnd();
-                    proc.WaitForExit(3000);
+                    string regPath = $@"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{nic.Id}";
+                    using var key = Registry.LocalMachine.OpenSubKey(regPath, writable: false);
+                    string? nameServer = key?.GetValue("NameServer") as string;
 
-                    var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (!string.IsNullOrWhiteSpace(nameServer))
+                    {
+                        var staticIps = nameServer
+                            .Split(new[] { ',', ';', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)
+                            .Select(s => s.Trim())
+                            .Where(IsValidIpv4)
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+
+                        if (staticIps.Count > 0)
+                        {
+                            status.IsDhcp = false;
+                            status.Addresses = staticIps;
+                            return status;
+                        }
+                    }
+
+                    status.IsDhcp = true;
+                    status.Addresses = nic.GetIPProperties().DnsAddresses
+                        .Where(ip => ip.AddressFamily == AddressFamily.InterNetwork)
+                        .Select(ip => ip.ToString())
+                        .Where(IsValidIpv4)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    return status;
+                }
+            }
+            catch { }
+
+            // Fallback: PowerShell query only if NIC was not found via .NET
+            try
+            {
+                string safeAdapter = EscapePowerShellSingleQuoted(adapterName);
+                var res = RunPowerShell(
+                    $"(Get-DnsClientServerAddress -InterfaceAlias '{safeAdapter}' -AddressFamily IPv4).ServerAddresses",
+                    10000);
+
+                if (res.Exited && !string.IsNullOrWhiteSpace(res.StdOut))
+                {
+                    var lines = res.StdOut.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                     foreach (var line in lines)
                     {
                         string trimmed = line.Trim();
-                        if (IPAddress.TryParse(trimmed, out _))
+                        if (IsValidIpv4(trimmed))
                         {
-                            addresses.Add(trimmed);
+                            status.Addresses.Add(trimmed);
                         }
                     }
                 }
             }
             catch { }
 
-            return addresses;
+            return status;
+        }
+
+        public static List<string> GetCurrentDns(string adapterName)
+        {
+            return GetAdapterDnsStatus(adapterName).Addresses;
         }
 
         public static bool ApplyDns(string adapterName, string primary, string secondary)
         {
+            if (!IsValidAdapterName(adapterName)) return false;
+
+            string primaryTrimmed = (primary ?? string.Empty).Trim();
+            string secondaryTrimmed = (secondary ?? string.Empty).Trim();
+
+            if (!IsValidIpv4(primaryTrimmed)) return false;
+            if (!string.IsNullOrWhiteSpace(secondaryTrimmed) && !IsValidIpv4(secondaryTrimmed)) return false;
+
             bool success = false;
             try
             {
-                string script = string.IsNullOrWhiteSpace(secondary)
-                    ? $"Set-DnsClientServerAddress -InterfaceAlias '{adapterName}' -ServerAddresses ('{primary}')"
-                    : $"Set-DnsClientServerAddress -InterfaceAlias '{adapterName}' -ServerAddresses ('{primary}', '{secondary}')";
+                string safeAdapter = EscapePowerShellSingleQuoted(adapterName);
+                string script = string.IsNullOrWhiteSpace(secondaryTrimmed)
+                    ? $"Set-DnsClientServerAddress -InterfaceAlias '{safeAdapter}' -ServerAddresses @('{primaryTrimmed}') -ErrorAction Stop"
+                    : $"Set-DnsClientServerAddress -InterfaceAlias '{safeAdapter}' -ServerAddresses @('{primaryTrimmed}', '{secondaryTrimmed}') -ErrorAction Stop";
 
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "powershell.exe",
-                    Arguments = $"-NoProfile -ExecutionPolicy Bypass -Command \"{script}\"",
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-
-                using var proc = Process.Start(psi);
-                proc?.WaitForExit(5000);
-                success = (proc?.ExitCode == 0);
+                var res = RunPowerShell(script, 12000);
+                success = res.Exited && res.ExitCode == 0;
             }
             catch { }
 
@@ -202,32 +433,18 @@ namespace DNSChangerApp.Services
             {
                 try
                 {
-                    var psi1 = new ProcessStartInfo
-                    {
-                        FileName = "netsh",
-                        Arguments = $"interface ip set dns name=\"{adapterName}\" static {primary} validate=no",
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    using var p1 = Process.Start(psi1);
-                    p1?.WaitForExit(4000);
-                    success = (p1?.ExitCode == 0);
+                    var res1 = RunProcess(
+                        "netsh",
+                        new[] { "interface", "ip", "set", "dns", $"name={adapterName}", "static", primaryTrimmed, "validate=no" },
+                        5000);
+                    success = res1.Exited && res1.ExitCode == 0;
 
-                    if (!string.IsNullOrWhiteSpace(secondary))
+                    if (success && !string.IsNullOrWhiteSpace(secondaryTrimmed))
                     {
-                        var psi2 = new ProcessStartInfo
-                        {
-                            FileName = "netsh",
-                            Arguments = $"interface ip add dns name=\"{adapterName}\" {secondary} index=2 validate=no",
-                            RedirectStandardOutput = true,
-                            RedirectStandardError = true,
-                            UseShellExecute = false,
-                            CreateNoWindow = true
-                        };
-                        using var p2 = Process.Start(psi2);
-                        p2?.WaitForExit(4000);
+                        RunProcess(
+                            "netsh",
+                            new[] { "interface", "ip", "add", "dns", $"name={adapterName}", secondaryTrimmed, "index=2", "validate=no" },
+                            5000);
                     }
                 }
                 catch { }
@@ -239,22 +456,16 @@ namespace DNSChangerApp.Services
 
         public static bool ResetDnsToDhcp(string adapterName)
         {
+            if (!IsValidAdapterName(adapterName)) return false;
+
             bool success = false;
             try
             {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "powershell.exe",
-                    Arguments = $"-NoProfile -ExecutionPolicy Bypass -Command \"Set-DnsClientServerAddress -InterfaceAlias '{adapterName}' -ResetServerAddresses\"",
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-
-                using var proc = Process.Start(psi);
-                proc?.WaitForExit(5000);
-                success = (proc?.ExitCode == 0);
+                string safeAdapter = EscapePowerShellSingleQuoted(adapterName);
+                var res = RunPowerShell(
+                    $"Set-DnsClientServerAddress -InterfaceAlias '{safeAdapter}' -ResetServerAddresses -ErrorAction Stop",
+                    12000);
+                success = res.Exited && res.ExitCode == 0;
             }
             catch { }
 
@@ -262,18 +473,17 @@ namespace DNSChangerApp.Services
             {
                 try
                 {
-                    var psiNetsh = new ProcessStartInfo
-                    {
-                        FileName = "netsh",
-                        Arguments = $"interface ip set dns name=\"{adapterName}\" dhcp",
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    using var procNetsh = Process.Start(psiNetsh);
-                    procNetsh?.WaitForExit(4000);
-                    success = (procNetsh?.ExitCode == 0);
+                    var resNetsh = RunProcess(
+                        "netsh",
+                        new[] { "interface", "ip", "set", "dns", $"name={adapterName}", "dhcp" },
+                        5000);
+                    success = resNetsh.Exited && resNetsh.ExitCode == 0;
+
+                    // Best-effort IPv6 DNS reset as well
+                    RunProcess(
+                        "netsh",
+                        new[] { "interface", "ipv6", "set", "dns", $"name={adapterName}", "dhcp" },
+                        5000);
                 }
                 catch { }
             }
@@ -282,90 +492,243 @@ namespace DNSChangerApp.Services
             return success;
         }
 
+        public static SystemProxyStatus GetSystemProxyStatus()
+        {
+            var status = new SystemProxyStatus();
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+                    writable: false);
+                if (key != null)
+                {
+                    object? enableObj = key.GetValue("ProxyEnable");
+                    status.IsEnabled = enableObj is int i && i != 0;
+                    status.Server = key.GetValue("ProxyServer") as string ?? string.Empty;
+                    status.AutoConfigUrl = key.GetValue("AutoConfigURL") as string ?? string.Empty;
+                }
+            }
+            catch { }
+            return status;
+        }
+
+        private static (bool Changed, string Detail) DisableSystemProxyIfEnabled()
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+                    writable: true);
+                if (key == null) return (false, "Internet Settings registry key not found");
+
+                object? enableObj = key.GetValue("ProxyEnable");
+                bool isEnabled = enableObj is int i && i != 0;
+                string? pacUrl = key.GetValue("AutoConfigURL") as string;
+                bool hasPac = !string.IsNullOrWhiteSpace(pacUrl);
+
+                if (!isEnabled && !hasPac)
+                {
+                    return (false, "System proxy was already disabled");
+                }
+
+                // Disable ProxyEnable while preserving ProxyServer so user apps remember their port
+                if (isEnabled)
+                {
+                    key.SetValue("ProxyEnable", 0, RegistryValueKind.DWord);
+                }
+                if (hasPac)
+                {
+                    key.DeleteValue("AutoConfigURL", throwOnMissingValue: false);
+                }
+
+                InternetSetOption(IntPtr.Zero, INTERNET_OPTION_SETTINGS_CHANGED, IntPtr.Zero, 0);
+                InternetSetOption(IntPtr.Zero, INTERNET_OPTION_REFRESH, IntPtr.Zero, 0);
+
+                return (true, isEnabled && hasPac
+                    ? "Disabled Windows system proxy and cleared AutoConfigURL"
+                    : isEnabled
+                        ? "Disabled Windows system proxy"
+                        : "Cleared AutoConfigURL");
+            }
+            catch (Exception ex)
+            {
+                return (false, $"Failed to update system proxy: {ex.Message}");
+            }
+        }
+
+        public static bool IsNetshResetSuccess(bool exited, int exitCode, string stdOut)
+        {
+            if (!exited) return false;
+            if (exitCode == 0) return true;
+            if (string.IsNullOrWhiteSpace(stdOut)) return false;
+
+            return stdOut.Contains("OK!", StringComparison.OrdinalIgnoreCase) ||
+                   stdOut.Contains("Restart the computer", StringComparison.OrdinalIgnoreCase);
+        }
+
         public static async Task<(bool Success, string Log)> ExecuteEmergencyNetworkResetAsync()
         {
-            var sb = new System.Text.StringBuilder();
+            var sb = new StringBuilder();
             bool overallSuccess = true;
-
-            string[] commands = new[]
-            {
-                "ipconfig /flushdns",
-                "ipconfig /release",
-                "ipconfig /renew",
-                "netsh winsock reset",
-                "netsh int ip reset"
-            };
 
             await Task.Run(() =>
             {
-                foreach (var cmd in commands)
+                // Stage 1: Reset DNS (IPv4 & IPv6) to Automatic (DHCP) on all physical adapters
+                sb.AppendLine("[STAGE 1] Reset DNS to DHCP on physical adapters");
+                List<NetworkAdapterInfo> physicalAdapters = GetPhysicalAdapters();
+                if (physicalAdapters.Count == 0)
                 {
-                    try
+                    sb.AppendLine("[WARN] No physical adapters detected.");
+                }
+                foreach (var ad in physicalAdapters)
+                {
+                    bool resetOk = ResetDnsToDhcp(ad.Name);
+                    sb.AppendLine(resetOk
+                        ? $"[OK] DNS reset to DHCP on '{ad.Name}' ({ad.Status})"
+                        : $"[{(ad.IsUp ? "ERR" : "WARN")}] Failed to reset DNS on '{ad.Name}' ({ad.Status})");
+                    if (!resetOk && ad.IsUp)
                     {
-                        var parts = cmd.Split(' ', 2);
-                        string exe = parts[0];
-                        string args = parts.Length > 1 ? parts[1] : "";
-
-                        var psi = new ProcessStartInfo
-                        {
-                            FileName = exe,
-                            Arguments = args,
-                            RedirectStandardOutput = true,
-                            RedirectStandardError = true,
-                            UseShellExecute = false,
-                            CreateNoWindow = true
-                        };
-
-                        using var proc = Process.Start(psi);
-                        if (proc != null)
-                        {
-                            string output = proc.StandardOutput.ReadToEnd();
-                            string err = proc.StandardError.ReadToEnd();
-                            proc.WaitForExit(10000);
-
-                            sb.AppendLine($"[CMD] {cmd}");
-                            if (!string.IsNullOrWhiteSpace(output))
-                                sb.AppendLine(output.Trim());
-                            if (!string.IsNullOrWhiteSpace(err))
-                                sb.AppendLine("[ERR] " + err.Trim());
-
-                            if (proc.ExitCode != 0 && !cmd.Contains("/release") && !cmd.Contains("/renew"))
-                            {
-                                overallSuccess = false;
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        sb.AppendLine($"[EXCEPTION] {cmd}: {ex.Message}");
                         overallSuccess = false;
                     }
                 }
+
+                // Stage 2: Reset WinHTTP proxy & disable stuck Windows System Proxy
+                sb.AppendLine("[STAGE 2] Reset WinHTTP & Windows System Proxy");
+                var winhttpRes = RunProcess("netsh", new[] { "winhttp", "reset", "proxy" }, 10000);
+                sb.AppendLine("[CMD] netsh winhttp reset proxy");
+                AppendProcessResult(sb, winhttpRes);
+                if (!winhttpRes.Exited || winhttpRes.ExitCode != 0)
+                {
+                    overallSuccess = false;
+                }
+
+                var (_, proxyDetail) = DisableSystemProxyIfEnabled();
+                sb.AppendLine($"[PROXY] {proxyDetail}");
+
+                // Stage 3: Flush DNS cache & clear ARP cache
+                sb.AppendLine("[STAGE 3] Flush DNS & ARP cache");
+                var flushRes = RunProcess("ipconfig", new[] { "/flushdns" }, 10000);
+                sb.AppendLine("[CMD] ipconfig /flushdns");
+                AppendProcessResult(sb, flushRes);
+                if (!flushRes.Exited || flushRes.ExitCode != 0)
+                {
+                    overallSuccess = false;
+                }
+
+                var arpRes = RunProcess("netsh", new[] { "interface", "ip", "delete", "arpcache" }, 10000);
+                sb.AppendLine("[CMD] netsh interface ip delete arpcache");
+                AppendProcessResult(sb, arpRes);
+
+                // Stage 4: Reset Winsock catalog
+                sb.AppendLine("[STAGE 4] Reset Winsock catalog");
+                var winsockRes = RunProcess("netsh", new[] { "winsock", "reset" }, 30000);
+                sb.AppendLine("[CMD] netsh winsock reset");
+                AppendProcessResult(sb, winsockRes);
+                if (!winsockRes.Exited || winsockRes.ExitCode != 0)
+                {
+                    overallSuccess = false;
+                }
+
+                // Stage 5: Reset TCP/IP v4 & v6 stacks (tolerate single TrustedInstaller-denied NSI key)
+                sb.AppendLine("[STAGE 5] Reset TCP/IP v4 & v6 stacks");
+                var ipv4Res = RunProcess("netsh", new[] { "int", "ip", "reset" }, 30000);
+                sb.AppendLine("[CMD] netsh int ip reset");
+                AppendProcessResult(sb, ipv4Res);
+                if (!IsNetshResetSuccess(ipv4Res.Exited, ipv4Res.ExitCode, ipv4Res.StdOut))
+                {
+                    overallSuccess = false;
+                }
+
+                var ipv6Res = RunProcess("netsh", new[] { "int", "ipv6", "reset" }, 30000);
+                sb.AppendLine("[CMD] netsh int ipv6 reset");
+                AppendProcessResult(sb, ipv6Res);
+                // Non-fatal if IPv6 is disabled
+
+                // Stage 6: Targeted DHCP renew ONLY on Up, DHCP-enabled physical adapters (never wildcard release/renew!)
+                sb.AppendLine("[STAGE 6] Targeted DHCP renew on connected physical adapters");
+                try
+                {
+                    var allNics = NetworkInterface.GetAllNetworkInterfaces();
+                    foreach (var ad in physicalAdapters.Where(a => a.IsUp))
+                    {
+                        var nic = allNics.FirstOrDefault(n => n.Name.Equals(ad.Name, StringComparison.OrdinalIgnoreCase));
+                        bool isDhcpEnabled = false;
+                        try
+                        {
+                            isDhcpEnabled = nic?.GetIPProperties().GetIPv4Properties()?.IsDhcpEnabled ?? false;
+                        }
+                        catch { }
+
+                        if (!isDhcpEnabled)
+                        {
+                            sb.AppendLine($"[SKIP] Adapter '{ad.Name}' does not use DHCP.");
+                            continue;
+                        }
+
+                        var renewRes = RunProcess("ipconfig", new[] { "/renew", ad.Name }, 25000);
+                        sb.AppendLine($"[CMD] ipconfig /renew \"{ad.Name}\"");
+                        AppendProcessResult(sb, renewRes);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    sb.AppendLine($"[WARN] Targeted DHCP renew check error: {ex.Message}");
+                }
+
+                // Give registry and network services a moment to settle before restart prompt
+                Thread.Sleep(1000);
             });
 
             return (overallSuccess, sb.ToString());
         }
 
+        private static void AppendProcessResult(StringBuilder sb, (bool Exited, int ExitCode, string StdOut, string StdErr) res)
+        {
+            if (!res.Exited)
+            {
+                sb.AppendLine($"[ERR] {res.StdErr}");
+                return;
+            }
+            if (!string.IsNullOrWhiteSpace(res.StdOut))
+                sb.AppendLine(res.StdOut.Trim());
+            if (!string.IsNullOrWhiteSpace(res.StdErr))
+                sb.AppendLine("[ERR] " + res.StdErr.Trim());
+            if (res.ExitCode != 0)
+                sb.AppendLine($"[EXIT] {res.ExitCode}");
+        }
+
         public static string GetCustomDnsFilePath()
         {
-            try
+            lock (_pathLock)
             {
-                string localDir = AppDomain.CurrentDomain.BaseDirectory;
-                string localPath = Path.Combine(localDir, "custom_dns.json");
-                // Test write permissions
-                string testFile = Path.Combine(localDir, $".write_test_{Guid.NewGuid():N}.tmp");
-                File.WriteAllText(testFile, "test");
-                File.Delete(testFile);
-                return localPath;
-            }
-            catch
-            {
-                string appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "IranDnsToolbox");
-                if (!Directory.Exists(appData))
+                if (!string.IsNullOrEmpty(_cachedCustomDnsPath))
                 {
-                    Directory.CreateDirectory(appData);
+                    return _cachedCustomDnsPath;
                 }
-                return Path.Combine(appData, "custom_dns.json");
+
+                try
+                {
+                    string localDir = AppDomain.CurrentDomain.BaseDirectory;
+                    string localPath = Path.Combine(localDir, "custom_dns.json");
+                    // Test write permissions once per session
+                    string testFile = Path.Combine(localDir, $".write_test_{Guid.NewGuid():N}.tmp");
+                    File.WriteAllText(testFile, "test");
+                    File.Delete(testFile);
+                    _cachedCustomDnsPath = localPath;
+                }
+                catch
+                {
+                    string appData = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "IranDnsToolbox");
+                    if (!Directory.Exists(appData))
+                    {
+                        Directory.CreateDirectory(appData);
+                    }
+                    _cachedCustomDnsPath = Path.Combine(appData, "custom_dns.json");
+                }
+
+                return _cachedCustomDnsPath;
             }
         }
 
@@ -383,12 +746,18 @@ namespace DNSChangerApp.Services
                     {
                         foreach (var record in items)
                         {
+                            string primary = (record.Primary ?? string.Empty).Trim();
+                            string secondary = (record.Secondary ?? string.Empty).Trim();
+
+                            if (!IsValidIpv4(primary)) continue;
+                            if (!string.IsNullOrWhiteSpace(secondary) && !IsValidIpv4(secondary)) continue;
+
                             list.Add(new DnsItem
                             {
                                 Id = record.Id,
-                                Name = record.Name,
-                                Primary = record.Primary,
-                                Secondary = record.Secondary,
+                                Name = string.IsNullOrWhiteSpace(record.Name) ? "DNS اختصاصی" : record.Name.Trim(),
+                                Primary = primary,
+                                Secondary = secondary,
                                 Type = "Custom",
                                 Category = string.IsNullOrWhiteSpace(record.Category) ? "تنظیم دستی کاربر" : record.Category,
                                 IsCustom = true
@@ -410,8 +779,8 @@ namespace DNSChangerApp.Services
                 {
                     Id = i.Id,
                     Name = i.Name,
-                    Primary = i.Primary,
-                    Secondary = i.Secondary,
+                    Primary = (i.Primary ?? string.Empty).Trim(),
+                    Secondary = (i.Secondary ?? string.Empty).Trim(),
                     Category = i.Category
                 }).ToList();
 
@@ -424,20 +793,7 @@ namespace DNSChangerApp.Services
 
         public static void FlushDns()
         {
-            try
-            {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "ipconfig",
-                    Arguments = "/flushdns",
-                    RedirectStandardOutput = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                using var proc = Process.Start(psi);
-                proc?.WaitForExit(3000);
-            }
-            catch { }
+            RunProcess("ipconfig", new[] { "/flushdns" }, 4000);
         }
 
         public static async Task<long> PingIpAsync(string ip, int timeoutMs = 800)
@@ -469,12 +825,104 @@ namespace DNSChangerApp.Services
             return 9999;
         }
 
+        private static bool SkipDnsName(byte[] buffer, ref int offset)
+        {
+            int steps = 0;
+            while (steps++ < 128)
+            {
+                if (offset < 0 || offset >= buffer.Length) return false;
+                byte len = buffer[offset];
+                if (len == 0)
+                {
+                    offset++;
+                    return true;
+                }
+                if ((len & 0xC0) == 0xC0)
+                {
+                    // Compression pointer occupies 2 bytes and terminates the name
+                    if (offset + 1 >= buffer.Length) return false;
+                    offset += 2;
+                    return true;
+                }
+                if ((len & 0xC0) != 0)
+                {
+                    // Invalid label type bits
+                    return false;
+                }
+
+                offset += 1 + len;
+                if (offset > buffer.Length) return false;
+            }
+            return false;
+        }
+
+        public static bool IsSinkholeIpv4(string ipStr)
+        {
+            return ipStr.StartsWith("10.10.34.", StringComparison.Ordinal) ||
+                   ipStr == "0.0.0.0" ||
+                   ipStr.StartsWith("127.", StringComparison.Ordinal);
+        }
+
+        public static bool IsValidDnsResponse(byte[]? buffer, ushort expectedTransactionId = DnsQueryTransactionId)
+        {
+            if (buffer == null || buffer.Length < 12) return false;
+
+            ushort txId = (ushort)((buffer[0] << 8) | buffer[1]);
+            if (txId != expectedTransactionId) return false;
+
+            bool isResponse = (buffer[2] & 0x80) != 0;
+            if (!isResponse) return false;
+
+            int rcode = buffer[3] & 0x0F;
+            if (rcode != 0) return false; // Must be NOERROR
+
+            int qdCount = (buffer[4] << 8) | buffer[5];
+            int anCount = (buffer[6] << 8) | buffer[7];
+            if (anCount <= 0) return false;
+
+            int offset = 12;
+
+            // Skip Question section
+            for (int q = 0; q < qdCount; q++)
+            {
+                if (!SkipDnsName(buffer, ref offset)) return false;
+                if (offset + 4 > buffer.Length) return false;
+                offset += 4; // QTYPE + QCLASS
+            }
+
+            // Inspect Answer section for sinkhole A records
+            for (int a = 0; a < anCount; a++)
+            {
+                if (!SkipDnsName(buffer, ref offset)) return false;
+                if (offset + 10 > buffer.Length) return false;
+
+                ushort rrType = (ushort)((buffer[offset] << 8) | buffer[offset + 1]);
+                ushort rdLength = (ushort)((buffer[offset + 8] << 8) | buffer[offset + 9]);
+                offset += 10;
+
+                if (offset + rdLength > buffer.Length) return false;
+
+                if (rrType == 1 && rdLength == 4)
+                {
+                    string ipStr = $"{buffer[offset]}.{buffer[offset + 1]}.{buffer[offset + 2]}.{buffer[offset + 3]}";
+                    if (IsSinkholeIpv4(ipStr))
+                    {
+                        return false;
+                    }
+                }
+
+                offset += rdLength;
+            }
+
+            return true;
+        }
+
         public static async Task<bool> TestUdp53Async(string ip, int timeoutMs = 1200)
         {
             if (string.IsNullOrWhiteSpace(ip)) return false;
             try
             {
-                if (!IPAddress.TryParse(ip, out var ipAddr)) return false;
+                if (!IPAddress.TryParse(ip.Trim(), out var ipAddr)) return false;
 
                 using var udp = new UdpClient();
                 udp.Client.SendTimeout = timeoutMs;
@@ -483,24 +931,28 @@ namespace DNSChangerApp.Services
 
                 await udp.SendAsync(DnsQueryPayload, DnsQueryPayload.Length);
 
-                var receiveTask = udp.ReceiveAsync();
-                var timeoutTask = Task.Delay(timeoutMs);
-
-                var completed = await Task.WhenAny(receiveTask, timeoutTask);
-                if (completed == receiveTask)
-                {
-                    var result = await receiveTask;
-                    return result.Buffer != null && result.Buffer.Length > 12;
-                }
+                using var cts = new CancellationTokenSource(timeoutMs);
+                var result = await udp.ReceiveAsync(cts.Token);
+                return IsValidDnsResponse(result.Buffer, DnsQueryTransactionId);
             }
-            catch { }
-
-            return false;
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+            catch (SocketException)
+            {
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         public static async Task TestDnsItemAsync(DnsItem item)
         {
             item.IsTesting = true;
+            await _testThrottle.WaitAsync();
             try
             {
                 var p1Task = PingIpAsync(item.Primary);
@@ -517,84 +969,70 @@ namespace DNSChangerApp.Services
             }
             finally
             {
+                _testThrottle.Release();
                 item.IsTesting = false;
             }
         }
 
-        public static async Task<VerificationResult> VerifySystemAsync(string adapterName, List<DnsItem> knownServers)
+        public static DnsItem? MatchActiveDns(IReadOnlyList<string> activeIps, IEnumerable<DnsItem> knownServers)
         {
-            var result = new VerificationResult
-            {
-                AdapterName = adapterName
-            };
+            if (activeIps == null || activeIps.Count == 0 || knownServers == null) return null;
 
-            var activeIps = GetCurrentDns(adapterName);
-            if (activeIps.Count == 0)
+            var servers = knownServers.ToList();
+
+            // 1. Exact (Primary, Secondary) pair match when 2+ DNS servers are configured
+            if (activeIps.Count >= 2)
             {
-                result.ActiveDnsList = "خودکار - پیش‌فرض مودم و شبکه";
-                result.IdentifiedService = "پیش‌فرض سرویس‌دهنده اینترنت";
-            }
-            else
-            {
-                result.ActiveDnsList = string.Join(", ", activeIps);
-                var match = knownServers.FirstOrDefault(s => activeIps.Contains(s.Primary) || activeIps.Contains(s.Secondary));
-                if (match != null)
-                {
-                    result.IdentifiedService = $"{match.Name} - {match.TypeBadgeText}";
-                }
-                else
-                {
-                    // Check standard Iranian ISP DNS
-                    if (activeIps.Contains("5.200.200.200"))
-                        result.IdentifiedService = "مخابرات ایران";
-                    else if (activeIps.Contains("217.218.127.127"))
-                        result.IdentifiedService = "دیتاسنتر زیرساخت ایران";
-                    else
-                        result.IdentifiedService = "تنظیم دستی کاربر";
-                }
+                string first = activeIps[0].Trim();
+                string second = activeIps[1].Trim();
+                var exactPair = servers.FirstOrDefault(s =>
+                    string.Equals(s.Primary, first, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(s.Secondary, second, StringComparison.OrdinalIgnoreCase));
+                if (exactPair != null) return exactPair;
             }
 
-            // Test 1: google.com
-            try
+            // 2. Exact single-IP match (server with no secondary)
+            if (activeIps.Count == 1)
             {
-                var ips = await Dns.GetHostAddressesAsync("google.com");
-                if (ips != null && ips.Length > 0)
-                {
-                    result.GoogleResolved = true;
-                    result.GoogleIp = ips[0].ToString();
-                }
+                string single = activeIps[0].Trim();
+                var exactSingle = servers.FirstOrDefault(s =>
+                    string.Equals(s.Primary, single, StringComparison.OrdinalIgnoreCase) &&
+                    string.IsNullOrWhiteSpace(s.Secondary));
+                if (exactSingle != null) return exactSingle;
             }
-            catch { }
 
-            // Test 2: developer.android.com (Sanctioned domain test)
-            try
-            {
-                var ips = await Dns.GetHostAddressesAsync("developer.android.com");
-                if (ips != null && ips.Length > 0)
-                {
-                    result.SanctionedSiteResolved = true;
-                    result.SanctionedSiteIp = ips[0].ToString();
-                }
-            }
-            catch { }
+            // 3. Any Primary IP match
+            var primaryMatch = servers.FirstOrDefault(s =>
+                !string.IsNullOrWhiteSpace(s.Primary) &&
+                activeIps.Any(ip => string.Equals(ip.Trim(), s.Primary, StringComparison.OrdinalIgnoreCase)));
+            if (primaryMatch != null) return primaryMatch;
 
-            return result;
+            // 4. Fallback: any non-empty Secondary IP match
+            return servers.FirstOrDefault(s =>
+                !string.IsNullOrWhiteSpace(s.Secondary) &&
+                activeIps.Any(ip => string.Equals(ip.Trim(), s.Secondary, StringComparison.OrdinalIgnoreCase)));
         }
 
-        private static readonly System.Net.Http.HttpClient _httpClient = new(new System.Net.Http.SocketsHttpHandler
+        public static HttpClient CreateVerificationHttpClient()
         {
-            AllowAutoRedirect = true,
-            PooledConnectionLifetime = TimeSpan.FromSeconds(5), // Short lifetime so DNS changes take effect immediately without caching sockets
-            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(2),
-            ConnectTimeout = TimeSpan.FromSeconds(4)
-        })
-        {
-            Timeout = TimeSpan.FromSeconds(5),
-            DefaultRequestHeaders =
+            var handler = new SocketsHttpHandler
             {
-                { "User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36" }
-            }
-        };
+                AllowAutoRedirect = true,
+                AutomaticDecompression = DecompressionMethods.All,
+                PooledConnectionLifetime = TimeSpan.Zero,
+                ConnectTimeout = TimeSpan.FromSeconds(4)
+            };
+
+            var client = new HttpClient(handler)
+            {
+                Timeout = TimeSpan.FromSeconds(6)
+            };
+            client.DefaultRequestHeaders.TryAddWithoutValidation(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+
+            return client;
+        }
 
         public static List<ServiceCheckItem> GetDefaultServiceChecks()
         {
@@ -629,10 +1067,26 @@ namespace DNSChangerApp.Services
             };
         }
 
-        public static async Task TestServiceCheckAsync(ServiceCheckItem item)
+        private static bool ContainsGeoBlockIndicator(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            foreach (var indicator in GeoBlockIndicators)
+            {
+                if (text.Contains(indicator, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public static async Task TestServiceCheckAsync(ServiceCheckItem item, HttpClient? httpClient = null)
         {
             item.IsChecking = true;
-            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var sw = Stopwatch.StartNew();
+            bool ownsClient = httpClient == null;
+            HttpClient client = httpClient ?? CreateVerificationHttpClient();
+
             try
             {
                 var addrs = await Dns.GetHostAddressesAsync(item.HostName);
@@ -640,6 +1094,8 @@ namespace DNSChangerApp.Services
                 {
                     sw.Stop();
                     item.LatencyMs = sw.ElapsedMilliseconds;
+                    item.StatusCode = 0;
+                    item.HttpOk = false;
                     item.Resolved = false;
                     item.Note = "عدم دریافت رکورد A از DNS";
                     return;
@@ -650,10 +1106,12 @@ namespace DNSChangerApp.Services
                 item.Ip = ipStr;
 
                 // Sinkhole detection (Iran ISP filtering or local sinkholes)
-                if (ipStr.StartsWith("10.10.34.") || ipStr == "0.0.0.0" || ipStr.StartsWith("127."))
+                if (IsSinkholeIpv4(ipStr))
                 {
                     sw.Stop();
                     item.LatencyMs = sw.ElapsedMilliseconds;
+                    item.StatusCode = 0;
+                    item.HttpOk = false;
                     item.Resolved = false;
                     item.Note = "Sinkhole / مسدود در شبکه";
                     return;
@@ -661,34 +1119,18 @@ namespace DNSChangerApp.Services
 
                 item.Resolved = true;
 
-                // Check for direct Google IP on Gemini:
-                // Anti-sanction DNS servers (Shecan, 403, Electro, etc.) always return their own reverse proxy IP
-                // (e.g. 94.130.*, 10.202.*, 78.157.*, 185.55.*).
-                // If it resolves to direct Google IP (142.251.*, 172.217.*, 216.58.*, 216.239.*),
-                // Gemini in Iran gives 403 Forbidden in browser!
-                bool isGeminiDirectGoogle = item.HostName.Equals("gemini.google.com", StringComparison.OrdinalIgnoreCase) &&
-                    (ipStr.StartsWith("142.251.") || ipStr.StartsWith("172.217.") || ipStr.StartsWith("216.58.") || ipStr.StartsWith("216.239."));
-
                 // Probe HTTP GET
                 try
                 {
-                    using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, item.Url);
+                    using var req = new HttpRequestMessage(HttpMethod.Get, item.Url);
                     req.Headers.Add("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
                     req.Headers.Add("Sec-Fetch-Dest", "document");
                     req.Headers.Add("Sec-Fetch-Mode", "navigate");
 
-                    using var resp = await _httpClient.SendAsync(req, System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
+                    using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
                     sw.Stop();
                     item.LatencyMs = sw.ElapsedMilliseconds;
                     item.StatusCode = (int)resp.StatusCode;
-
-                    if (isGeminiDirectGoogle)
-                    {
-                        item.StatusCode = 403;
-                        item.HttpOk = false;
-                        item.Note = "سرویس تحریم است (IP مستقیم گوگل 403)";
-                        return;
-                    }
 
                     if ((int)resp.StatusCode == 403 || (int)resp.StatusCode == 451)
                     {
@@ -697,29 +1139,41 @@ namespace DNSChangerApp.Services
                     }
                     else if ((int)resp.StatusCode < 400)
                     {
-                        // Check if Google/Cloudflare returned a 200 header but an error 403 page
-                        bool is403Page = false;
-                        try
+                        string? finalUri = resp.RequestMessage?.RequestUri?.AbsoluteUri;
+                        bool isGeoBlocked = ContainsGeoBlockIndicator(finalUri);
+
+                        if (!isGeoBlocked)
                         {
-                            using var stream = await resp.Content.ReadAsStreamAsync();
-                            byte[] buffer = new byte[1024];
-                            int read = await stream.ReadAsync(buffer, 0, buffer.Length);
-                            if (read > 0)
+                            try
                             {
-                                string text = System.Text.Encoding.UTF8.GetString(buffer, 0, read);
-                                if (text.Contains("403. That's an error") || text.Contains("does not have permission"))
+                                using var cts = new CancellationTokenSource(2500);
+                                using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);
+                                byte[] buffer = new byte[16384];
+                                int totalRead = 0;
+                                while (totalRead < buffer.Length)
                                 {
-                                    is403Page = true;
+                                    int read = await stream.ReadAsync(buffer.AsMemory(totalRead, buffer.Length - totalRead), cts.Token);
+                                    if (read <= 0) break;
+                                    totalRead += read;
+                                }
+
+                                if (totalRead > 0)
+                                {
+                                    string text = Encoding.UTF8.GetString(buffer, 0, totalRead);
+                                    if (ContainsGeoBlockIndicator(text))
+                                    {
+                                        isGeoBlocked = true;
+                                    }
                                 }
                             }
+                            catch { }
                         }
-                        catch { }
 
-                        if (is403Page)
+                        if (isGeoBlocked)
                         {
                             item.StatusCode = 403;
                             item.HttpOk = false;
-                            item.Note = "سرویس تحریم است (خطای 403)";
+                            item.Note = "سرویس تحریم است (خطای 403 / محدودیت منطقه)";
                         }
                         else
                         {
@@ -745,11 +1199,17 @@ namespace DNSChangerApp.Services
             {
                 sw.Stop();
                 item.LatencyMs = sw.ElapsedMilliseconds;
+                item.StatusCode = 0;
+                item.HttpOk = false;
                 item.Resolved = false;
                 item.Note = ex.Message;
             }
             finally
             {
+                if (ownsClient)
+                {
+                    client.Dispose();
+                }
                 item.IsChecking = false;
             }
         }

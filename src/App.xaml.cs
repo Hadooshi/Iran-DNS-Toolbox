@@ -7,6 +7,7 @@ namespace DNSChangerApp
     public partial class App : Application
     {
         private static Mutex? _mutex = null;
+        private static bool _ownsMutex = false;
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -17,9 +18,9 @@ namespace DNSChangerApp
             };
 
             const string appName = "DNSChanger_Hadooshi_SingleInstanceMutex";
-            _mutex = new Mutex(true, appName, out bool createdNew);
+            _mutex = new Mutex(true, appName, out _ownsMutex);
 
-            if (!createdNew)
+            if (!_ownsMutex)
             {
                 // App is already running!
                 MessageBox.Show("نرم‌افزار DNS Changer در حال حاضر در حال اجرا است.", "اطلاع", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -32,8 +33,21 @@ namespace DNSChangerApp
 
         protected override void OnExit(ExitEventArgs e)
         {
-            _mutex?.ReleaseMutex();
+            if (_ownsMutex && _mutex != null)
+            {
+                try
+                {
+                    _mutex.ReleaseMutex();
+                }
+                catch (ApplicationException)
+                {
+                    // Mutex was not owned by this thread
+                }
+                _ownsMutex = false;
+            }
+
             _mutex?.Dispose();
+            _mutex = null;
             base.OnExit(e);
         }
     }

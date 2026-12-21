@@ -16,6 +16,7 @@
         Background="{StaticResource WindowBg}"
         Foreground="{StaticResource TextPrimary}"
         FontFamily="Segoe UI, Tahoma"
+        FlowDirection="RightToLeft"
         KeyDown="Window_KeyDown"
         StateChanged="MainWindow_StateChanged">
 
@@ -48,6 +49,7 @@
 
             <!-- 1. TITLE BAR -->
             <Border Grid.Row="0" Background="#1E1E1E" BorderBrush="{StaticResource SubtleBorder}" BorderThickness="0,0,0,1"
+                    FlowDirection="LeftToRight"
                     MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
                 <Grid Margin="12,0,0,0">
                     <Grid.ColumnDefinitions>
@@ -64,7 +66,7 @@
                         <Border Background="#1E3A5F" BorderBrush="#2563EB" BorderThickness="1" CornerRadius="3" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
                             <TextBlock Text="v2.2.1" FontSize="10" FontWeight="SemiBold" Foreground="#93C5FD" />
                         </Border>
-                        <TextBlock Text="— تغییردهنده DNS و ابزار رفع تحریم ویندوز" FontSize="11" Foreground="{StaticResource TextTertiary}" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock Text="— تغییردهنده DNS و ابزار رفع تحریم ویندوز" FlowDirection="RightToLeft" FontSize="11" Foreground="{StaticResource TextTertiary}" Margin="8,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
 
                     <!-- Window Caption Buttons -->
@@ -102,11 +104,11 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <ComboBox x:Name="CmbAdapters" Grid.Column="0" Height="38"
+                            <ComboBox x:Name="CmbAdapters" Grid.Column="0" Height="44"
                                       SelectionChanged="CmbAdapters_SelectionChanged">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid Margin="2,3">
+                                        <Grid Margin="2,1">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
@@ -115,7 +117,7 @@
                                             <Path Grid.Column="0" Data="{StaticResource GeomNetwork}" Stroke="{StaticResource AccentBlue}" StrokeThickness="1.4" Width="13" Height="13" Stretch="Uniform" Margin="0,0,8,0" VerticalAlignment="Center" />
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12" Foreground="#FFFFFF" />
-                                                <TextBlock Text="{Binding InterfaceDescription}" FontSize="10" Foreground="#AAAAAA" Margin="0,1,0,0" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding InterfaceDescription}" FlowDirection="LeftToRight" HorizontalAlignment="Left" FontSize="10" Foreground="#AAAAAA" Margin="0,1,0,0" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
                                             <Border Grid.Column="2" Background="{Binding StatusBg}" CornerRadius="3" Padding="6,2" Margin="10,0,0,0" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding StatusText}" FontSize="10" Foreground="{Binding StatusFg}" />
@@ -124,7 +126,7 @@
                                     </DataTemplate>
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
-                            <Button Grid.Column="1" Height="38" Width="36" Margin="6,0,0,0" Style="{StaticResource FluentButtonStyle}" Click="BtnRefreshAdapters_Click" ToolTip="بروزرسانی کارت‌های شبکه">
+                            <Button Grid.Column="1" Height="44" Width="36" Margin="6,0,0,0" Style="{StaticResource FluentButtonStyle}" Click="BtnRefreshAdapters_Click" ToolTip="بروزرسانی کارت‌های شبکه">
                                 <Path Data="{StaticResource GeomRefresh}" Stroke="#CCCCCC" StrokeThickness="1.5" Width="12" Height="12" Stretch="Uniform" />
                             </Button>
                         </Grid>
@@ -146,7 +148,7 @@
 
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock Text="دی‌ان‌اس ست‌شده روی ویندوز:" FontSize="11" Foreground="{StaticResource TextTertiary}" />
-                                <TextBlock x:Name="TxtActiveDns" Text="در حال بررسی..." FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource TextPrimary}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis" FontFamily="Consolas, Segoe UI" />
+                                <TextBlock x:Name="TxtActiveDns" Text="در حال بررسی..." HorizontalAlignment="Left" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource TextPrimary}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis" FontFamily="Consolas, Segoe UI" />
                             </StackPanel>
 
                             <Border x:Name="BadgeActiveDns" Grid.Column="2" Background="#26382C" BorderBrush="#35583E" BorderThickness="1" CornerRadius="3" Padding="8,3" VerticalAlignment="Center">
@@ -319,7 +321,7 @@
 
                         <TextBlock Text="اندازه:" FontSize="11" Foreground="{StaticResource TextTertiary}" VerticalAlignment="Center" Margin="0,0,6,0" />
                         <Slider x:Name="SliderCardWidth" Minimum="170" Maximum="600" Value="245" Width="85" VerticalAlignment="Center" ValueChanged="SliderCardWidth_ValueChanged" ToolTip="تنظیم خودکار و روان اندازه کارت‌ها" />
-                        <TextBlock x:Name="TxtCardWidthDisplay" Text="245px"
+                        <TextBlock x:Name="TxtCardWidthDisplay" Text="245px" FlowDirection="LeftToRight"
                                    FontFamily="Consolas" FontSize="10" Foreground="{StaticResource TextTertiary}" Width="45" TextAlignment="Right" VerticalAlignment="Center" Margin="4,0,0,0" />
                     </StackPanel>
                 </Grid>
@@ -384,7 +386,7 @@
                                                 ToolTip="{Binding NoticeText}">
                                             <StackPanel Orientation="Horizontal">
                                                 <Path Data="{StaticResource GeomInfo}" Stroke="#FBBF24" StrokeThickness="1.2" Width="9" Height="9" Stretch="Uniform" Margin="0,0,3,0" VerticalAlignment="Center" />
-                                                <TextBlock Text="نیازمند اشتراک و ثبت آی‌پی" FontSize="9" Foreground="#FDE68A" />
+                                                <TextBlock Text="{Binding NoticeBadgeText}" FontSize="9" Foreground="#FDE68A" />
                                             </StackPanel>
                                         </Border>
 
@@ -396,7 +398,7 @@
 
                                     <!-- Row 1: IPs -->
                                     <Border Grid.Row="1" Background="#242424" BorderBrush="{StaticResource SubtleBorder}" BorderThickness="1" CornerRadius="3" Padding="6,4" Margin="0,0,0,6">
-                                        <Grid>
+                                        <Grid FlowDirection="LeftToRight">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
@@ -404,7 +406,7 @@
 
                                             <StackPanel Grid.Column="0">
                                                 <TextBlock Text="{Binding Primary, StringFormat='DNS 1: {0}'}" FontFamily="Consolas" FontSize="10.5" Foreground="#93C5FD" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Text="{Binding Secondary, StringFormat='DNS 2: {0}'}" FontFamily="Consolas" FontSize="10.5" Foreground="{StaticResource TextSecondary}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding SecondaryDisplay, StringFormat='DNS 2: {0}'}" FontFamily="Consolas" FontSize="10.5" Foreground="{StaticResource TextSecondary}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                                 <Button Width="20" Height="20" Style="{StaticResource FluentButtonStyle}" Padding="0"
@@ -475,7 +477,7 @@
 
                 <!-- Table Header -->
                 <Border Grid.Row="0" Background="#242424" BorderBrush="{StaticResource SubtleBorder}" BorderThickness="0,0,0,1" Padding="14,6">
-                    <Grid>
+                    <Grid Margin="0,0,8,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="32" />
                             <ColumnDefinition Width="150" />
@@ -546,8 +548,8 @@
                                         <Border Grid.Column="2" Background="{Binding TypeBadgeBg}" BorderBrush="{Binding TypeBadgeBorder}" BorderThickness="1" CornerRadius="3" Padding="5,1" HorizontalAlignment="Left" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding TypeBadgeText}" FontSize="9.5" Foreground="{Binding TypeBadgeForeground}" />
                                         </Border>
-                                        <TextBlock Grid.Column="3" Text="{Binding Primary}" FontFamily="Consolas" FontSize="11" Foreground="#93C5FD" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="4" Text="{Binding Secondary}" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="3" Text="{Binding Primary}" FlowDirection="LeftToRight" HorizontalAlignment="Left" FontFamily="Consolas" FontSize="11" Foreground="#93C5FD" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="4" Text="{Binding SecondaryDisplay}" FlowDirection="LeftToRight" HorizontalAlignment="Left" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="5" Text="{Binding PingDisplay}" FontWeight="SemiBold" FontSize="11" Foreground="{Binding PingStatusColor}" VerticalAlignment="Center" />
                                         <Border Grid.Column="6" CornerRadius="2" Padding="4,1" Background="#202020" BorderBrush="{StaticResource SubtleBorder}" BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding UdpStatusText}" FontSize="9.5" Foreground="{StaticResource TextTertiary}" />
@@ -595,13 +597,13 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="TxtStatusToast" Grid.Column="0" Text="آماده به‌کار. تمام سرورها بارگذاری شدند." FontSize="11" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Grid.Column="1" Text="Windows Network Management Utility" FontSize="11" Foreground="{StaticResource TextTertiary}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="Windows Network Management Utility" FlowDirection="LeftToRight" FontSize="11" Foreground="{StaticResource TextTertiary}" VerticalAlignment="Center" />
                 </Grid>
             </Border>
 
             <!-- MODAL 1: VERIFICATION REPORT (20 Restricted Services) -->
             <Grid x:Name="OverlayVerification" Grid.RowSpan="7" Background="#90000000" Visibility="Collapsed">
-                <Border Width="820" Height="580" Background="{StaticResource SurfaceBg}" BorderBrush="{StaticResource StrongBorder}" BorderThickness="1" CornerRadius="6" Padding="20" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Border Margin="24" MaxWidth="860" MaxHeight="580" Background="{StaticResource SurfaceBg}" BorderBrush="{StaticResource StrongBorder}" BorderThickness="1" CornerRadius="6" Padding="20" VerticalAlignment="Stretch" HorizontalAlignment="Stretch">
                     <Grid>
                         <Grid.RowDefinitions>
                             <!-- Header & Stats -->
@@ -670,7 +672,7 @@
                                                     <!-- Col 0: Service Name & Host -->
                                                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource TextPrimary}" />
-                                                        <TextBlock Text="{Binding HostName}" FontSize="10" Foreground="{StaticResource TextTertiary}" Margin="0,1,0,0" FontFamily="Consolas, Segoe UI" />
+                                                        <TextBlock Text="{Binding HostName}" FlowDirection="LeftToRight" HorizontalAlignment="Left" FontSize="10" Foreground="{StaticResource TextTertiary}" Margin="0,1,0,0" FontFamily="Consolas, Segoe UI" />
                                                     </StackPanel>
 
                                                     <!-- Col 1: Category Tag -->
@@ -683,7 +685,7 @@
                                                     <!-- Col 2: Resolved IP -->
                                                     <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                                         <TextBlock Text="IP استخراج‌شده:" FontSize="10" Foreground="{StaticResource TextTertiary}" />
-                                                        <TextBlock Text="{Binding Ip, TargetNullValue='در انتظار...'}" FontFamily="Consolas" FontSize="11" Foreground="#93C5FD" Margin="0,1,0,0" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding Ip, TargetNullValue='در انتظار...'}" FlowDirection="LeftToRight" HorizontalAlignment="Left" FontFamily="Consolas" FontSize="11" Foreground="#93C5FD" Margin="0,1,0,0" TextTrimming="CharacterEllipsis" />
                                                     </StackPanel>
 
                                                     <!-- Col 3: Status Badge & Note -->
@@ -722,7 +724,7 @@
             </Grid>
 
             <!-- MODAL 2: CUSTOM DNS -->
-            <Grid x:Name="OverlayCustomDns" Grid.RowSpan="6" Background="#80000000" Visibility="Collapsed">
+            <Grid x:Name="OverlayCustomDns" Grid.RowSpan="7" Background="#80000000" Visibility="Collapsed">
                 <Border Width="440" Background="{StaticResource SurfaceBg}" BorderBrush="{StaticResource StrongBorder}" BorderThickness="1" CornerRadius="6" Padding="20" VerticalAlignment="Center" HorizontalAlignment="Center">
                     <StackPanel>
                         <TextBlock Text="افزودن و اعمال دی‌ان‌اس دستی سفارشی" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,14" />
@@ -731,10 +733,10 @@
                         <TextBox x:Name="TxtCustomName" Style="{StaticResource FluentTextBoxStyle}" Text="Custom DNS" Height="28" Margin="0,0,0,10" />
 
                         <TextBlock Text="آی‌پی اصلی دی‌ان‌اس:" FontSize="11" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4" />
-                        <TextBox x:Name="TxtCustomPrimary" Style="{StaticResource FluentTextBoxStyle}" Height="28" Margin="0,0,0,10" FontFamily="Consolas" />
+                        <TextBox x:Name="TxtCustomPrimary" Style="{StaticResource FluentTextBoxStyle}" FlowDirection="LeftToRight" Height="28" Margin="0,0,0,10" FontFamily="Consolas" />
 
                         <TextBlock Text="آی‌پی ثانویه - اختیاری:" FontSize="11" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,4" />
-                        <TextBox x:Name="TxtCustomSecondary" Style="{StaticResource FluentTextBoxStyle}" Height="28" Margin="0,0,0,16" FontFamily="Consolas" />
+                        <TextBox x:Name="TxtCustomSecondary" Style="{StaticResource FluentTextBoxStyle}" FlowDirection="LeftToRight" Height="28" Margin="0,0,0,16" FontFamily="Consolas" />
 
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                             <Button Width="80" Height="28" Style="{StaticResource FluentButtonStyle}" Content="انصراف" Click="BtnCancelCustomDns_Click" Margin="0,0,8,0" />

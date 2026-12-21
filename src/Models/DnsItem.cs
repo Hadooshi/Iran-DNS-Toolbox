@@ -21,8 +21,12 @@ namespace DNSChangerApp.Models
         public string Type { get; set; } = string.Empty;
         public string Category { get; set; } = string.Empty;
         public bool IsCustom { get; set; } = false;
+        public bool IsDohOnly { get; set; } = false;
+        public string DohUrl { get; set; } = string.Empty;
         public bool HasNotice { get; set; } = false;
+        public string NoticeBadgeText { get; set; } = string.Empty;
         public string NoticeText { get; set; } = string.Empty;
+        public string SecondaryDisplay => string.IsNullOrWhiteSpace(Secondary) ? "—" : Secondary;
         public bool CanDelete => IsCustom;
 
         public long Ping1
@@ -64,6 +68,7 @@ namespace DNSChangerApp.Models
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(IsPort53Working));
                     OnPropertyChanged(nameof(UdpStatusText));
+                    OnPropertyChanged(nameof(PingStatusColor));
                 }
             }
         }
@@ -79,6 +84,7 @@ namespace DNSChangerApp.Models
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(IsPort53Working));
                     OnPropertyChanged(nameof(UdpStatusText));
+                    OnPropertyChanged(nameof(PingStatusColor));
                 }
             }
         }
@@ -94,6 +100,7 @@ namespace DNSChangerApp.Models
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(PingDisplay));
                     OnPropertyChanged(nameof(PingStatusColor));
+                    OnPropertyChanged(nameof(UdpStatusText));
                 }
             }
         }
@@ -108,6 +115,8 @@ namespace DNSChangerApp.Models
                     _isTesting = value;
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(PingDisplay));
+                    OnPropertyChanged(nameof(PingStatusColor));
+                    OnPropertyChanged(nameof(UdpStatusText));
                 }
             }
         }
@@ -132,7 +141,9 @@ namespace DNSChangerApp.Models
         {
             get
             {
-                if (_bestPing >= 9999) return "عدم پاسخ";
+                if (_isTesting) return "در حال بررسی...";
+                if (IsDohOnly && !IsPort53Working) return "فقط DoH (۴۴۳)";
+                if (_bestPing >= 9999 && !IsPort53Working) return "عدم پاسخ";
                 return IsPort53Working ? "پورت ۵۳ فعال" : "پورت ۵۳ مسدود";
             }
         }

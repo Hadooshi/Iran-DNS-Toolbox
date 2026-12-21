@@ -123,6 +123,29 @@ namespace DNSChangerApp
             Marshal.StructureToPtr(mmi, lParam, true);
         }
 
+        private static SolidColorBrush CreateFrozenBrush(string hex)
+        {
+            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+            brush.Freeze();
+            return brush;
+        }
+
+        private static readonly SolidColorBrush BrushBadgeBgNeutral = CreateFrozenBrush("#292929");
+        private static readonly SolidColorBrush BrushBadgeFgNeutral = CreateFrozenBrush("#AAAAAA");
+        private static readonly SolidColorBrush BrushDhcpBg = CreateFrozenBrush("#2A2A2A");
+        private static readonly SolidColorBrush BrushDhcpBorder = CreateFrozenBrush("#404040");
+        private static readonly SolidColorBrush BrushDhcpFg = CreateFrozenBrush("#CCCCCC");
+        private static readonly SolidColorBrush BrushDotInactive = CreateFrozenBrush("#8A8A8A");
+        private static readonly SolidColorBrush BrushDotActive = CreateFrozenBrush("#107C41");
+        private static readonly SolidColorBrush BrushActiveMatchBg = CreateFrozenBrush("#1E3326");
+        private static readonly SolidColorBrush BrushActiveMatchBorder = CreateFrozenBrush("#2E543C");
+        private static readonly SolidColorBrush BrushActiveMatchFg = CreateFrozenBrush("#34D399");
+        private static readonly SolidColorBrush BrushActiveCustomBg = CreateFrozenBrush("#1C293A");
+        private static readonly SolidColorBrush BrushActiveCustomBorder = CreateFrozenBrush("#2E4766");
+        private static readonly SolidColorBrush BrushActiveCustomFg = CreateFrozenBrush("#93C5FD");
+        private static readonly SolidColorBrush BrushPresetActiveBg = CreateFrozenBrush("#1D4ED8");
+        private static readonly SolidColorBrush BrushPresetActiveBorder = CreateFrozenBrush("#3B82F6");
+
         private readonly List<DnsItem> _masterDnsList = new();
         private readonly ObservableCollection<DnsItem> _displayedDnsList = new();
 
@@ -136,6 +159,7 @@ namespace DNSChangerApp
         private string _activeVerifyFilter = "All";
         private bool _isTestingAll = false;
         private bool _isVerifyingServices = false;
+        private bool _isNetworkBusy = false;
 
         public MainWindow()
         {
@@ -149,7 +173,7 @@ namespace DNSChangerApp
 
         private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            SetColumns(_preferredColumns);
+            SetPreferredColumns(_preferredColumns);
             await RefreshAdaptersAsync();
             await RunTestAllPingsAsync();
         }
@@ -169,6 +193,7 @@ namespace DNSChangerApp
                 Type = "Anti-Sanction",
                 Category = "سرویس ویژه شکن با پایداری بالاتر",
                 HasNotice = true,
+                NoticeBadgeText = "نیازمند اشتراک و ثبت آی‌پی",
                 NoticeText = "این سرور نیازمند اشتراک فعال شکن حرفه‌ای است. با هر بار تغییر اینترنت یا خاموش و روشن شدن مودم، باید نشانی آی‌پی جدید خود را در پنل کاربری سایت شکن ثبت و اعلام نمایید."
             });
             _masterDnsList.Add(new DnsItem { Id = 2, Name = "رادار گیم", Primary = "10.202.10.10", Secondary = "10.202.10.11", Type = "Anti-Sanction", Category = "گیمینگ و کاهش پینگ ویژه کنسول و بازی" });
@@ -178,7 +203,7 @@ namespace DNSChangerApp
             _masterDnsList.Add(new DnsItem { Id = 6, Name = "۴۰۳ آنلاین", Primary = "10.202.10.202", Secondary = "10.202.10.102", Type = "Anti-Sanction", Category = "ابزارهای برنامه‌نویسی و کتابخانه‌ها" });
             _masterDnsList.Add(new DnsItem { Id = 7, Name = "وانیلا", Primary = "10.139.177.21", Secondary = "10.139.177.22", Type = "Anti-Sanction", Category = "هوش مصنوعی، دانلود و بازی‌ها" });
             _masterDnsList.Add(new DnsItem { Id = 8, Name = "هاست ایران ۱", Primary = "172.29.0.100", Secondary = "172.29.2.100", Type = "Anti-Sanction", Category = "وبسایت‌ها و اپلیکیشن‌های خارجی" });
-            _masterDnsList.Add(new DnsItem { Id = 9, Name = "هاست ایران ۲", Primary = "172.28.2.100", Secondary = "179.29.0.100", Type = "Anti-Sanction", Category = "وبسایت‌ها و اپلیکیشن‌های ابری" });
+            _masterDnsList.Add(new DnsItem { Id = 9, Name = "هاست ایران ۲", Primary = "172.28.2.100", Secondary = "172.29.0.100", Type = "Anti-Sanction", Category = "وبسایت‌ها و اپلیکیشن‌های ابری" });
             _masterDnsList.Add(new DnsItem { Id = 10, Name = "شلتر", Primary = "94.103.125.157", Secondary = "94.103.125.158", Type = "Anti-Sanction", Category = "پل ارتباطی بازی‌های آنلاین و پینگ" });
             _masterDnsList.Add(new DnsItem { Id = 11, Name = "بشکن", Primary = "181.41.194.177", Secondary = "181.41.194.186", Type = "Anti-Sanction", Category = "رفع تحریم Adobe, Nvidia, Unity, Intel" });
             _masterDnsList.Add(new DnsItem { Id = 28, Name = "پارس آنلاین", Primary = "91.99.101.12", Secondary = "", Type = "Anti-Sanction", Category = "ریزالور ضد تحریم پارس آنلاین" });
@@ -205,14 +230,27 @@ namespace DNSChangerApp
             _masterDnsList.Add(new DnsItem { Id = 47, Name = "Neustar UltraDNS", Primary = "156.154.70.1", Secondary = "156.154.71.1", Type = "Global", Category = "زیرساخت پایدار سازمانی آمریکا" });
 
             // 3. Privacy & Anti-Censorship DNS (6 Servers)
-            _masterDnsList.Add(new DnsItem { Id = 31, Name = "مولواد", Primary = "194.242.2.2", Secondary = "", Type = "Privacy", Category = "بدون لاگ و حداکثر حریم خصوصی" });
+            _masterDnsList.Add(new DnsItem
+            {
+                Id = 31,
+                Name = "مولواد",
+                Primary = "194.242.2.2",
+                Secondary = "",
+                Type = "Privacy",
+                Category = "بدون لاگ و حداکثر حریم خصوصی (فقط DoH/DoT)",
+                IsDohOnly = true,
+                DohUrl = "https://dns.mullvad.net/dns-query",
+                HasNotice = true,
+                NoticeBadgeText = "فقط DoH (پورت ۴۴۳)",
+                NoticeText = "سرور Mullvad فقط از طریق DoH/DoT (پورت ۴۴۳) پاسخ می‌دهد و روی DNS معمولی ویندوز (پورت ۵۳) کار نمی‌کند. آدرس DoH: https://dns.mullvad.net/dns-query"
+            });
             _masterDnsList.Add(new DnsItem { Id = 32, Name = "UncensoredDNS", Primary = "91.239.100.100", Secondary = "89.233.43.71", Type = "Privacy", Category = "اینترنت آزاد و بدون سانسور دانمارک" });
             _masterDnsList.Add(new DnsItem { Id = 33, Name = "LibreDNS", Primary = "116.202.176.26", Secondary = "", Type = "Privacy", Category = "حریم خصوصی و امنیت بدون لاگ آلمان" });
             _masterDnsList.Add(new DnsItem { Id = 34, Name = "DNS.SB", Primary = "185.222.222.222", Secondary = "45.11.45.11", Type = "Privacy", Category = "ضد سانسور با پشتیبانی از DNSSEC" });
             _masterDnsList.Add(new DnsItem { Id = 35, Name = "AdGuard Non-filtering", Primary = "94.140.14.140", Secondary = "94.140.14.141", Type = "Privacy", Category = "ادگارد بدون فیلتر با حداکثر سرعت" });
             _masterDnsList.Add(new DnsItem { Id = 40, Name = "Quad9 No-Filter", Primary = "9.9.9.10", Secondary = "149.112.112.10", Type = "Privacy", Category = "سرور پرسرعت Quad9 بدون فیلترینگ" });
 
-            // 4. Family & Malware Protection DNS (8 Servers)
+            // 4. Family & Malware Protection DNS (7 Servers)
             _masterDnsList.Add(new DnsItem { Id = 36, Name = "Cloudflare Malware", Primary = "1.1.1.2", Secondary = "1.0.0.2", Type = "Family", Category = "مسدودسازی بدافزار و سایت‌های مخرب" });
             _masterDnsList.Add(new DnsItem { Id = 37, Name = "Cloudflare Family", Primary = "1.1.1.3", Secondary = "1.0.0.3", Type = "Family", Category = "فیلتر محتوای نامناسب و بدافزار" });
             _masterDnsList.Add(new DnsItem { Id = 38, Name = "OpenDNS FamilyShield", Primary = "208.67.222.123", Secondary = "208.67.220.123", Type = "Family", Category = "محافظت شبکه خانواده سیسکو" });
@@ -228,9 +266,19 @@ namespace DNSChangerApp
 
             // 6. User Custom DNS (Persisted from custom_dns.json)
             var savedCustoms = NetworkService.LoadCustomDnsItems();
+            bool reassignedAnyId = false;
             foreach (var ci in savedCustoms)
             {
+                if (ci.Id <= 100 || _masterDnsList.Any(d => d.Id == ci.Id))
+                {
+                    ci.Id = Math.Max(1000, _masterDnsList.Max(d => d.Id) + 1);
+                    reassignedAnyId = true;
+                }
                 _masterDnsList.Add(ci);
+            }
+            if (reassignedAnyId)
+            {
+                NetworkService.SaveCustomDnsItems(_masterDnsList.Where(d => d.IsCustom).ToList());
             }
 
             UpdateTabCounters();
@@ -255,7 +303,7 @@ namespace DNSChangerApp
             sp.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
             var badge = new Border
             {
-                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#292929")),
+                Background = BrushBadgeBgNeutral,
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(6, 1, 6, 1),
                 VerticalAlignment = VerticalAlignment.Center
@@ -265,7 +313,7 @@ namespace DNSChangerApp
                 Text = count.ToString(),
                 FontSize = 10.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#AAAAAA")),
+                Foreground = BrushBadgeFgNeutral,
                 FontFamily = new FontFamily("Segoe UI, Consolas")
             };
             sp.Children.Add(badge);
@@ -275,6 +323,7 @@ namespace DNSChangerApp
         private async Task RefreshAdaptersAsync()
         {
             ShowToast("در حال اسکن و شناسایی کارت‌های شبکه فیزیکی...");
+            string? prevName = _selectedAdapter?.Name;
             await Task.Run(() =>
             {
                 _adapters = NetworkService.GetPhysicalAdapters();
@@ -285,11 +334,28 @@ namespace DNSChangerApp
 
             if (_adapters.Count > 0)
             {
-                CmbAdapters.SelectedIndex = 0;
-                _selectedAdapter = _adapters[0];
+                int targetIndex = 0;
+                if (!string.IsNullOrEmpty(prevName))
+                {
+                    int found = _adapters.FindIndex(a => a.Name.Equals(prevName, StringComparison.OrdinalIgnoreCase));
+                    if (found >= 0) targetIndex = found;
+                }
+
+                CmbAdapters.SelectedIndex = targetIndex;
+                _selectedAdapter = _adapters[targetIndex];
+                await CheckActiveDnsOnSelectedAdapterAsync();
             }
             else
             {
+                _selectedAdapter = null;
+                TxtActiveDns.FlowDirection = FlowDirection.RightToLeft;
+                TxtActiveDns.Text = "کارت شبکه فیزیکی شناسایی نشد";
+                TxtActiveBadge.Text = "عدم اتصال";
+                BadgeActiveDns.Background = BrushDhcpBg;
+                BadgeActiveDns.BorderBrush = BrushDhcpBorder;
+                TxtActiveBadge.Foreground = BrushDhcpFg;
+                DotActiveStatus.Background = BrushDotInactive;
+                foreach (var item in _masterDnsList) item.IsActive = false;
                 ShowToast("کارت شبکه فیزیکی فعال شناسایی نشد.", true);
             }
         }
@@ -308,22 +374,56 @@ namespace DNSChangerApp
             if (_selectedAdapter == null) return;
 
             string adapterName = _selectedAdapter.Name;
-            List<string> currentIps = new();
+            AdapterDnsStatus status = new();
 
             await Task.Run(() =>
             {
-                currentIps = NetworkService.GetCurrentDns(adapterName);
+                status = NetworkService.GetAdapterDnsStatus(adapterName);
             });
 
             // Update UI
-            if (currentIps.Count == 0)
+            if (status.Addresses.Count == 0)
             {
+                TxtActiveDns.FlowDirection = FlowDirection.RightToLeft;
                 TxtActiveDns.Text = "تنظیم خودکار (DHCP — مودم / روتر)";
                 TxtActiveBadge.Text = "حالت DHCP";
-                BadgeActiveDns.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2A2A2A"));
-                BadgeActiveDns.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#404040"));
-                TxtActiveBadge.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#CCCCCC"));
-                DotActiveStatus.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#8A8A8A"));
+                BadgeActiveDns.Background = BrushDhcpBg;
+                BadgeActiveDns.BorderBrush = BrushDhcpBorder;
+                TxtActiveBadge.Foreground = BrushDhcpFg;
+                DotActiveStatus.Background = BrushDotInactive;
+
+                foreach (var item in _masterDnsList)
+                {
+                    item.IsActive = false;
+                }
+            }
+            else if (status.IsDhcp)
+            {
+                TxtActiveDns.FlowDirection = FlowDirection.LeftToRight;
+                TxtActiveDns.Text = string.Join(", ", status.Addresses);
+                DotActiveStatus.Background = BrushDotInactive;
+
+                var matched = NetworkService.MatchActiveDns(status.Addresses, _masterDnsList);
+                if (status.Addresses.Contains("5.200.200.200"))
+                {
+                    TxtActiveBadge.Text = "مخابرات ایران (DHCP)";
+                }
+                else if (status.Addresses.Contains("217.218.127.127"))
+                {
+                    TxtActiveBadge.Text = "زیرساخت ایران (DHCP)";
+                }
+                else if (matched != null)
+                {
+                    TxtActiveBadge.Text = $"{matched.Name} (DHCP)";
+                }
+                else
+                {
+                    TxtActiveBadge.Text = "حالت DHCP (مودم)";
+                }
+
+                BadgeActiveDns.Background = BrushDhcpBg;
+                BadgeActiveDns.BorderBrush = BrushDhcpBorder;
+                TxtActiveBadge.Foreground = BrushDhcpFg;
 
                 foreach (var item in _masterDnsList)
                 {
@@ -332,18 +432,19 @@ namespace DNSChangerApp
             }
             else
             {
-                string joined = string.Join(", ", currentIps);
+                TxtActiveDns.FlowDirection = FlowDirection.LeftToRight;
+                string joined = string.Join(", ", status.Addresses);
                 TxtActiveDns.Text = joined;
-                DotActiveStatus.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#107C41"));
+                DotActiveStatus.Background = BrushDotActive;
 
-                // Match against known DNS
-                var matched = _masterDnsList.FirstOrDefault(d => currentIps.Contains(d.Primary) || currentIps.Contains(d.Secondary));
+                // Match against known DNS (exact pair -> exact single -> primary -> secondary)
+                var matched = NetworkService.MatchActiveDns(status.Addresses, _masterDnsList);
                 if (matched != null)
                 {
                     TxtActiveBadge.Text = matched.Name;
-                    BadgeActiveDns.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1E3326"));
-                    BadgeActiveDns.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2E543C"));
-                    TxtActiveBadge.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#34D399"));
+                    BadgeActiveDns.Background = BrushActiveMatchBg;
+                    BadgeActiveDns.BorderBrush = BrushActiveMatchBorder;
+                    TxtActiveBadge.Foreground = BrushActiveMatchFg;
 
                     foreach (var item in _masterDnsList)
                     {
@@ -352,17 +453,21 @@ namespace DNSChangerApp
                 }
                 else
                 {
-                    if (currentIps.Contains("5.200.200.200"))
+                    if (status.Addresses.Contains("5.200.200.200"))
                     {
                         TxtActiveBadge.Text = "مخابرات ایران";
+                    }
+                    else if (status.Addresses.Contains("217.218.127.127"))
+                    {
+                        TxtActiveBadge.Text = "دیتاسنتر زیرساخت ایران";
                     }
                     else
                     {
                         TxtActiveBadge.Text = "سفارشی کاربر";
                     }
-                    BadgeActiveDns.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1C293A"));
-                    BadgeActiveDns.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2E4766"));
-                    TxtActiveBadge.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#93C5FD"));
+                    BadgeActiveDns.Background = BrushActiveCustomBg;
+                    BadgeActiveDns.BorderBrush = BrushActiveCustomBorder;
+                    TxtActiveBadge.Foreground = BrushActiveCustomFg;
 
                     foreach (var item in _masterDnsList)
                     {
@@ -376,14 +481,24 @@ namespace DNSChangerApp
         {
             if (_isTestingAll) return;
             _isTestingAll = true;
-            ShowToast("در حال سنجش موازی تاخیر پینگ و عملکرد پورت ۵۳ سرورها...");
+            try
+            {
+                ShowToast("در حال سنجش موازی تاخیر پینگ و عملکرد پورت ۵۳ سرورها...");
 
-            var tasks = _masterDnsList.Select(dns => NetworkService.TestDnsItemAsync(dns)).ToList();
-            await Task.WhenAll(tasks);
+                var tasks = _masterDnsList.Select(dns => NetworkService.TestDnsItemAsync(dns)).ToList();
+                await Task.WhenAll(tasks);
 
-            _isTestingAll = false;
-            ShowToast($"سنجش سرعت و وضعیت تمام {_masterDnsList.Count} سرور با موفقیت پایان یافت.");
-            ApplyFilterAndSearch();
+                ShowToast($"سنجش سرعت و وضعیت تمام {_masterDnsList.Count} سرور با موفقیت پایان یافت.");
+                ApplyFilterAndSearch();
+            }
+            catch (Exception ex)
+            {
+                ShowToast($"خطا در سنجش تاخیر سرورها: {ex.Message}", true);
+            }
+            finally
+            {
+                _isTestingAll = false;
+            }
         }
 
         private static string GetSearchAliases(int id) => id switch
@@ -440,10 +555,10 @@ namespace DNSChangerApp
 
             IEnumerable<DnsItem> sorted = _activeSort switch
             {
-                "PingAsc" => filtered.OrderBy(d => (d.BestPing <= 0 || d.BestPing >= 9999) ? 999999 : d.BestPing).ThenBy(d => d.Id),
+                "PingAsc" => filtered.OrderBy(d => (d.BestPing < 0 || d.BestPing >= 9999) ? 999999 : d.BestPing).ThenBy(d => d.Id),
                 "PingDesc" => filtered.OrderByDescending(d => d.BestPing >= 9999 ? -1 : d.BestPing).ThenBy(d => d.Id),
                 "NameAsc" => filtered.OrderBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase),
-                "Port53" => filtered.OrderByDescending(d => d.IsPort53Working).ThenBy(d => (d.BestPing <= 0 || d.BestPing >= 9999) ? 999999 : d.BestPing).ThenBy(d => d.Id),
+                "Port53" => filtered.OrderByDescending(d => d.IsPort53Working).ThenBy(d => (d.BestPing < 0 || d.BestPing >= 9999) ? 999999 : d.BestPing).ThenBy(d => d.Id),
                 _ => filtered.OrderBy(d => d.Id)
             };
 
@@ -493,37 +608,74 @@ namespace DNSChangerApp
 
         private async Task ApplySelectedDnsAsync(DnsItem item)
         {
+            if (_isNetworkBusy)
+            {
+                ShowToast("عملیات شبکه قبلی هنوز در حال اجراست، لطفاً چند لحظه صبر کنید...", true);
+                return;
+            }
+
             if (_selectedAdapter == null)
             {
                 ShowToast("لطفاً ابتدا کارت شبکه مورد نظر را انتخاب کنید.", true);
                 return;
             }
 
-            ShowToast($"در حال اعمال DNS روی {_selectedAdapter.Name}: {item.Name}...");
-
-            bool success = false;
-            await Task.Run(() =>
+            if (item.IsDohOnly)
             {
-                success = NetworkService.ApplyDns(_selectedAdapter.Name, item.Primary, item.Secondary);
-            });
+                var confirm = MessageBox.Show(
+                    $"سرور «{item.Name}» روی پورت معمولی DNS (UDP/53) پاسخ نمی‌دهد و فقط از طریق DoH/DoT (پورت ۴۴۳) قابل استفاده است.\n\n" +
+                    $"اعمال آن به‌عنوان DNS معمولی ویندوز ممکن است اتصال اینترنت شما را قطع کند.\n" +
+                    $"آدرس DoH:\n{item.DohUrl}\n\n" +
+                    "آیا مطمئن هستید که می‌خواهید آن را اعمال کنید؟",
+                    "هشدار سرور فقط DoH",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
 
-            if (success)
-            {
-                ShowToast($"دی‌ان‌اس سیستم با موفقیت به {item.Name} تغییر یافت و حافظه کش پاک شد.");
-                await CheckActiveDnsOnSelectedAdapterAsync();
+                if (confirm != MessageBoxResult.Yes) return;
             }
-            else
+
+            _isNetworkBusy = true;
+            try
             {
-                ShowToast("خطا در تغییر دی‌ان‌اس. لطفاً اطمینان حاصل کنید برنامه با دسترسی Administrator اجرا شده است.", true);
+                ShowToast($"در حال اعمال DNS روی {_selectedAdapter.Name}: {item.Name}...");
+
+                bool success = false;
+                string adapterName = _selectedAdapter.Name;
+                await Task.Run(() =>
+                {
+                    success = NetworkService.ApplyDns(adapterName, item.Primary, item.Secondary);
+                });
+
+                if (success)
+                {
+                    ShowToast($"دی‌ان‌اس سیستم با موفقیت به {item.Name} تغییر یافت و حافظه کش پاک شد.");
+                    await CheckActiveDnsOnSelectedAdapterAsync();
+                }
+                else
+                {
+                    ShowToast("خطا در تغییر دی‌ان‌اس. لطفاً اطمینان حاصل کنید برنامه با دسترسی Administrator اجرا شده است.", true);
+                }
+            }
+            finally
+            {
+                _isNetworkBusy = false;
             }
         }
 
         private async void BtnAutoFastest_Click(object sender, RoutedEventArgs e)
         {
-            var working = _masterDnsList.Where(d => d.BestPing < 9999 && d.IsPort53Working).OrderBy(d => d.BestPing).FirstOrDefault();
+            var candidates = _masterDnsList.Where(d => !d.IsDohOnly && !d.HasNotice);
+            var working = candidates
+                .Where(d => d.BestPing >= 0 && d.BestPing < 9999 && d.IsPort53Working)
+                .OrderBy(d => d.BestPing)
+                .FirstOrDefault();
+
             if (working == null)
             {
-                working = _masterDnsList.Where(d => d.BestPing < 9999).OrderBy(d => d.BestPing).FirstOrDefault();
+                working = candidates
+                    .Where(d => d.BestPing >= 0 && d.BestPing < 9999)
+                    .OrderBy(d => d.BestPing)
+                    .FirstOrDefault();
             }
 
             if (working != null)
@@ -539,79 +691,163 @@ namespace DNSChangerApp
 
         private async void BtnResetDhcp_Click(object sender, RoutedEventArgs e)
         {
+            if (_isNetworkBusy)
+            {
+                ShowToast("عملیات شبکه قبلی هنوز در حال اجراست، لطفاً چند لحظه صبر کنید...", true);
+                return;
+            }
+
             if (_selectedAdapter == null)
             {
                 ShowToast("لطفاً ابتدا کارت شبکه مورد نظر را انتخاب کنید.", true);
                 return;
             }
 
-            ShowToast($"در حال بازگردانی تنظیمات به حالت خودکار روی {_selectedAdapter.Name}...");
-
-            bool success = false;
-            await Task.Run(() =>
+            _isNetworkBusy = true;
+            try
             {
-                success = NetworkService.ResetDnsToDhcp(_selectedAdapter.Name);
-            });
+                string adapterName = _selectedAdapter.Name;
+                ShowToast($"در حال بازگردانی تنظیمات به حالت خودکار روی {adapterName}...");
 
-            if (success)
-            {
-                ShowToast("تنظیمات DNS کارت شبکه با موفقیت به حالت خودکار (DHCP) بازگردانی شد.");
-                await CheckActiveDnsOnSelectedAdapterAsync();
+                bool success = false;
+                await Task.Run(() =>
+                {
+                    success = NetworkService.ResetDnsToDhcp(adapterName);
+                });
+
+                if (success)
+                {
+                    ShowToast("تنظیمات DNS کارت شبکه با موفقیت به حالت خودکار (DHCP) بازگردانی شد.");
+                    await CheckActiveDnsOnSelectedAdapterAsync();
+                }
+                else
+                {
+                    ShowToast("خطا در بازگردانی تنظیمات شبکه.", true);
+                }
             }
-            else
+            finally
             {
-                ShowToast("خطا در بازگردانی تنظیمات شبکه.", true);
+                _isNetworkBusy = false;
             }
         }
 
-        private void BtnFlushDns_Click(object sender, RoutedEventArgs e)
+        private async void BtnFlushDns_Click(object sender, RoutedEventArgs e)
         {
-            NetworkService.FlushDns();
+            ShowToast("در حال پاک‌سازی حافظه موقت DNS ویندوز...");
+            await Task.Run(() => NetworkService.FlushDns());
             ShowToast("حافظه موقت DNS ویندوز با موفقیت پاک‌سازی شد (ipconfig /flushdns).");
         }
 
         private async void BtnEmergencyReset_Click(object sender, RoutedEventArgs e)
         {
+            if (_isNetworkBusy)
+            {
+                ShowToast("عملیات شبکه قبلی هنوز در حال اجراست، لطفاً چند لحظه صبر کنید...", true);
+                return;
+            }
+
+            var activeVpns = NetworkService.GetActiveVpnAdapters();
+            var proxyStatus = NetworkService.GetSystemProxyStatus();
+
+            var msg = new System.Text.StringBuilder();
+            if (activeVpns.Count > 0)
+            {
+                string vpnNames = string.Join("، ", activeVpns.Select(v => v.Name));
+                msg.AppendLine($"⚠️ هشدار مهم: اتصال VPN فعال شناسایی شد ({vpnNames}).");
+                msg.AppendLine("برای جلوگیری از قطع اینترنت پس از ریستارت (به‌ویژه در صورت فعال بودن Kill Switch)، ابتدا VPN را قطع و کامل ببندید.");
+                msg.AppendLine();
+            }
+
+            if (proxyStatus.IsEnabled || !string.IsNullOrWhiteSpace(proxyStatus.AutoConfigUrl))
+            {
+                string proxyInfo = !string.IsNullOrWhiteSpace(proxyStatus.Server) ? proxyStatus.Server : proxyStatus.AutoConfigUrl;
+                msg.AppendLine($"ℹ️ پروکسی سیستم فعال است ({proxyInfo}) و در این فرآیند جهت رفع گیرکردن اتصال غیرفعال خواهد شد.");
+                msg.AppendLine();
+            }
+
+            msg.AppendLine("این عملیات به شکل ایمن پشته شبکه ویندوز را بازنشانی می‌کند (بدون آزادسازی اجباری کارت‌های قطع‌شده):");
+            msg.AppendLine();
+            msg.AppendLine("۱. بازنشانی DNS (IPv4 و IPv6) تمام کارت‌های فیزیکی به خودکار (DHCP)");
+            msg.AppendLine("۲. ریست پروکسی WinHTTP و غیرفعال‌سازی پروکسی گیرکرده ویندوز");
+            msg.AppendLine("۳. پاک‌سازی کش DNS و کش ARP");
+            msg.AppendLine("۴. بازنشانی کاتالوگ Winsock");
+            msg.AppendLine("۵. بازنشانی پشته TCP/IP (IPv4 و IPv6)");
+            msg.AppendLine("۶. تمدید امن DHCP فقط روی کارت‌های فیزیکی متصل");
+            msg.AppendLine();
+            msg.AppendLine("ویندوز برای اعمال کامل تغییرات نیاز به ریستارت دارد.");
+            msg.Append("آیا مایل به اجرای تعمیر اضطراری شبکه هستید؟");
+
             var confirm = MessageBox.Show(
-                "این عملیات پشته کامل شبکه ویندوز (TCP/IP & Winsock)، کش DNS و آدرس‌های اختصاصی IP را به طور عمیق ریست می‌کند.\n\n" +
-                "فرمان‌های اجرایی به ترتیب:\n" +
-                "1. ipconfig /flushdns\n" +
-                "2. ipconfig /release\n" +
-                "3. ipconfig /renew\n" +
-                "4. netsh winsock reset\n" +
-                "5. netsh int ip reset\n\n" +
-                "ویندوز برای اعمال این تغییرات نیاز به ریستارت دارد.\n" +
-                "آیا مایل به اجرای تعمیر اضطراری شبکه هستید؟",
-                "تعمیر اضطراری و ریست کامل شبکه",
+                msg.ToString(),
+                "تعمیر اضطراری و ریست ایمن شبکه",
                 MessageBoxButton.YesNo,
-                MessageBoxImage.Warning);
+                activeVpns.Count > 0 ? MessageBoxImage.Exclamation : MessageBoxImage.Warning);
 
             if (confirm != MessageBoxResult.Yes) return;
 
-            ShowToast("در حال اجرای زنجیره تعمیر عمیق شبکه (Winsock & IP Stack)...");
-            var (success, log) = await NetworkService.ExecuteEmergencyNetworkResetAsync();
-
-            await RefreshAdaptersAsync();
-
-            var restartPrompt = MessageBox.Show(
-                "عملیات تعمیر کامل پشته شبکه ویندوز با موفقیت انجام شد.\n\n" +
-                "جهت بازسازی کاتالوگ‌های Winsock و فعال‌سازی مجدد پروتکل‌های شبکه، سیستم باید ریستارت شود.\n\n" +
-                "آیا مایلید سیستم هم‌اکنون ریستارت شود؟",
-                "درخواست ریستارت سیستم",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
-
-            if (restartPrompt == MessageBoxResult.Yes)
+            _isNetworkBusy = true;
+            try
             {
-                try
+                ShowToast("در حال اجرای زنجیره تعمیر ایمن شبکه (DHCP, Proxy, Winsock & TCP/IP)...");
+                var (success, log) = await NetworkService.ExecuteEmergencyNetworkResetAsync();
+
+                await RefreshAdaptersAsync();
+
+                if (!success)
                 {
-                    System.Diagnostics.Process.Start("shutdown.exe", "/r /t 5 /c \"DNS Changer: سیستم در حال ریستارت پس از تعمیر شبکه است...\"");
+                    string logSummary = log.Length > 1500 ? log.Substring(0, 1500) + "\n..." : log;
+                    MessageBox.Show(
+                        "برخی از دستورات تعمیر شبکه با خطا یا تایم‌اوت مواجه شدند.\n\n" +
+                        "گزارش اجرا:\n" + logSummary,
+                        "هشدار در تعمیر شبکه",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
                 }
-                catch { }
+
+                string resultText = success
+                    ? "عملیات تعمیر کامل پشته شبکه ویندوز با موفقیت انجام شد."
+                    : "عملیات تعمیر شبکه به پایان رسید اما برخی مراحل با هشدار همراه بودند.";
+
+                var restartPrompt = MessageBox.Show(
+                    resultText + "\n\n" +
+                    "جهت بازسازی کاتالوگ‌های Winsock و فعال‌سازی مجدد پروتکل‌های شبکه، سیستم باید ریستارت شود.\n\n" +
+                    "آیا مایلید سیستم هم‌اکنون ریستارت شود؟",
+                    "درخواست ریستارت سیستم",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+
+                if (restartPrompt == MessageBoxResult.Yes)
+                {
+                    try
+                    {
+                        var psi = new ProcessStartInfo
+                        {
+                            FileName = "shutdown.exe",
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        };
+                        psi.ArgumentList.Add("/r");
+                        psi.ArgumentList.Add("/t");
+                        psi.ArgumentList.Add("10");
+                        psi.ArgumentList.Add("/c");
+                        psi.ArgumentList.Add("DNS Changer: سیستم تا ۱۰ ثانیه دیگر پس از تعمیر شبکه ریستارت می‌شود...");
+                        Process.Start(psi);
+                    }
+                    catch (Exception ex)
+                    {
+                        ShowToast($"خطا در اجرای دستور ریستارت سیستم: {ex.Message}", true);
+                    }
+                }
+                else
+                {
+                    ShowToast(success
+                        ? "تعمیر شبکه انجام شد. لطفاً در اولین فرصت سیستم را ریستارت کنید."
+                        : "تعمیر شبکه با برخی خطاها همراه بود. لطفاً گزارش را بررسی و سیستم را ریستارت کنید.", !success);
+                }
             }
-            else
+            finally
             {
-                ShowToast("تعمیر شبکه انجام شد. لطفاً در اولین فرصت سیستم را ریستارت کنید.");
+                _isNetworkBusy = false;
             }
         }
 
@@ -640,25 +876,34 @@ namespace DNSChangerApp
             if (_isVerifyingServices) return;
             _isVerifyingServices = true;
 
-            // Clear OS DNS cache before verifying so tests query current live DNS
-            NetworkService.FlushDns();
+            try
+            {
+                // Clear OS DNS cache off the UI thread before verifying so tests query current live DNS
+                TxtVerifySummary.Text = "در حال پاک‌سازی کش و ارسال درخواست برای ۲۰ سرویس...";
+                await Task.Run(() => NetworkService.FlushDns());
 
-            TxtVerifySummary.Text = "در حال ارسال درخواست و سنجش ۲۰ سرویس...";
+                _verifyServicesMaster.Clear();
+                _verifyServicesMaster.AddRange(NetworkService.GetDefaultServiceChecks());
+                ApplyVerifyFilter();
 
-            _verifyServicesMaster.Clear();
-            _verifyServicesMaster.AddRange(NetworkService.GetDefaultServiceChecks());
-            ApplyVerifyFilter();
+                using var httpClient = NetworkService.CreateVerificationHttpClient();
+                var tasks = _verifyServicesMaster.Select(s => NetworkService.TestServiceCheckAsync(s, httpClient)).ToList();
+                await Task.WhenAll(tasks);
 
-            // Run in parallel
-            var tasks = _verifyServicesMaster.Select(s => NetworkService.TestServiceCheckAsync(s)).ToList();
-            await Task.WhenAll(tasks);
+                int resolvedCount = _verifyServicesMaster.Count(s => s.Resolved);
+                int httpOkCount = _verifyServicesMaster.Count(s => s.HttpOk);
+                int geoBlockCount = _verifyServicesMaster.Count(s => s.Resolved && (s.StatusCode == 403 || s.StatusCode == 451));
 
-            int resolvedCount = _verifyServicesMaster.Count(s => s.Resolved);
-            int httpOkCount = _verifyServicesMaster.Count(s => s.HttpOk);
-            int geoBlockCount = _verifyServicesMaster.Count(s => s.Resolved && (s.StatusCode == 403 || s.StatusCode == 451));
-
-            TxtVerifySummary.Text = $"{resolvedCount} از ۲۰ دامنه حل شد ({httpOkCount} وب فعال، {geoBlockCount} تحریم IP)";
-            _isVerifyingServices = false;
+                TxtVerifySummary.Text = $"{resolvedCount} از ۲۰ دامنه حل شد ({httpOkCount} وب فعال، {geoBlockCount} تحریم IP)";
+            }
+            catch (Exception ex)
+            {
+                TxtVerifySummary.Text = $"خطا در راستی‌آزمایی: {ex.Message}";
+            }
+            finally
+            {
+                _isVerifyingServices = false;
+            }
         }
 
         private void FilterVerifyGroup_Checked(object sender, RoutedEventArgs e)
@@ -714,21 +959,31 @@ namespace DNSChangerApp
             string primary = TxtCustomPrimary.Text.Trim();
             string secondary = TxtCustomSecondary.Text.Trim();
 
-            if (!IPAddress.TryParse(primary, out _))
+            if (!NetworkService.IsValidIpv4(primary))
             {
-                MessageBox.Show("لطفاً یک آدرس IP معتبر برای DNS اصلی وارد کنید.", "ورودی نامعتبر", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show("لطفاً یک آدرس IPv4 معتبر برای DNS اصلی وارد کنید.", "ورودی نامعتبر", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
-            if (!string.IsNullOrEmpty(secondary) && !IPAddress.TryParse(secondary, out _))
+            if (!string.IsNullOrEmpty(secondary) && !NetworkService.IsValidIpv4(secondary))
             {
-                MessageBox.Show("آدرس IP وارد شده برای DNS ثانویه نامعتبر است.", "ورودی نامعتبر", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show("آدرس IPv4 وارد شده برای DNS ثانویه نامعتبر است.", "ورودی نامعتبر", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            var existing = _masterDnsList.FirstOrDefault(d =>
+                string.Equals(d.Primary, primary, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(d.Secondary, secondary, StringComparison.OrdinalIgnoreCase));
+
+            if (existing != null)
+            {
+                MessageBox.Show($"این ترکیب آی‌پی قبلاً با نام «{existing.Name}» در لیست وجود دارد.", "سرور تکراری", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
             OverlayCustomDns.Visibility = Visibility.Collapsed;
 
-            int nextId = _masterDnsList.Count > 0 ? _masterDnsList.Max(d => d.Id) + 1 : 100;
+            int nextId = Math.Max(1000, _masterDnsList.Count > 0 ? _masterDnsList.Max(d => d.Id) + 1 : 1000);
             var customItem = new DnsItem
             {
                 Id = nextId,
@@ -744,6 +999,11 @@ namespace DNSChangerApp
             NetworkService.SaveCustomDnsItems(_masterDnsList.Where(d => d.IsCustom).ToList());
             UpdateTabCounters();
             ApplyFilterAndSearch();
+
+            // Clear inputs for next use
+            TxtCustomName.Text = "Custom DNS";
+            TxtCustomPrimary.Text = string.Empty;
+            TxtCustomSecondary.Text = string.Empty;
 
             ShowToast($"کارت DNS سفارشی «{name}» ایجاد و ذخیره شد.");
 
@@ -775,9 +1035,18 @@ namespace DNSChangerApp
         {
             if (sender is Button btn && btn.Tag is DnsItem item)
             {
-                string text = $"{item.Primary}\r\n{item.Secondary}";
-                Clipboard.SetText(text);
-                ShowToast($"آدرس‌های DNS {item.Name} در کلیپ‌بورد کپی شد.");
+                string text = string.IsNullOrWhiteSpace(item.Secondary)
+                    ? item.Primary
+                    : $"{item.Primary}\r\n{item.Secondary}";
+                try
+                {
+                    Clipboard.SetText(text);
+                    ShowToast($"آدرس‌های DNS {item.Name} در کلیپ‌بورد کپی شد.");
+                }
+                catch (Exception ex)
+                {
+                    ShowToast($"خطا در کپی به کلیپ‌بورد: {ex.Message}", true);
+                }
             }
         }
 
@@ -798,11 +1067,20 @@ namespace DNSChangerApp
             {
                 if (WindowState == WindowState.Maximized)
                 {
-                    Point screenPoint = PointToScreen(e.GetPosition(this));
-                    double relativeX = e.GetPosition(this).X / ActualWidth;
+                    Point screenPointPx = PointToScreen(e.GetPosition(this));
+                    var source = PresentationSource.FromVisual(this);
+                    Point screenPointDip = source?.CompositionTarget != null
+                        ? source.CompositionTarget.TransformFromDevice.Transform(screenPointPx)
+                        : screenPointPx;
+
+                    double posX = e.GetPosition(this).X;
+                    double relativeFromLeft = ActualWidth > 0
+                        ? (FlowDirection == FlowDirection.RightToLeft ? 1.0 - (posX / ActualWidth) : posX / ActualWidth)
+                        : 0.5;
+
                     WindowState = WindowState.Normal;
-                    Left = screenPoint.X - (ActualWidth * relativeX);
-                    Top = screenPoint.Y - 18;
+                    Left = screenPointDip.X - (ActualWidth * relativeFromLeft);
+                    Top = screenPointDip.Y - 18;
                 }
                 DragMove();
             }
@@ -861,7 +1139,7 @@ namespace DNSChangerApp
                     BtnMaximize.ToolTip = "بزرگ‌کردن / بازیابی";
             }
 
-            SetColumns(_preferredColumns);
+            ApplyResponsiveColumns();
         }
 
         private void BtnClose_Click(object sender, RoutedEventArgs e)
@@ -935,9 +1213,14 @@ namespace DNSChangerApp
             return null;
         }
 
-        private void SetColumns(int cols)
+        private void SetPreferredColumns(int cols)
         {
-            _preferredColumns = cols;
+            _preferredColumns = Math.Clamp(cols, 2, 5);
+            ApplyGridColumns(_preferredColumns);
+        }
+
+        private void ApplyGridColumns(int cols)
+        {
             GridColumns = cols;
 
             var ug = FindVisualChild<UniformGrid>(DnsCardsList);
@@ -948,6 +1231,29 @@ namespace DNSChangerApp
 
             UpdatePresetButtonHighlight(cols);
             UpdateCardWidthDisplay();
+        }
+
+        private void ApplyResponsiveColumns()
+        {
+            if (CardsContainer == null)
+            {
+                ApplyGridColumns(_preferredColumns);
+                return;
+            }
+
+            double width = CardsContainer.ActualWidth;
+            double availableWidth = width - (CardsContainer.Padding.Left + CardsContainer.Padding.Right);
+            if (availableWidth > 200)
+            {
+                int maxPossibleCols = Math.Max(1, (int)(availableWidth / 175));
+                int effectiveCols = Math.Min(_preferredColumns, maxPossibleCols);
+                effectiveCols = Math.Max(2, effectiveCols);
+                ApplyGridColumns(effectiveCols);
+            }
+            else
+            {
+                UpdateCardWidthDisplay();
+            }
         }
 
         private void UpdateCardWidthDisplay()
@@ -983,7 +1289,7 @@ namespace DNSChangerApp
                     int maxPossibleCols = Math.Max(1, (int)(availableWidth / 175));
                     int effectiveCols = Math.Min(_preferredColumns, maxPossibleCols);
                     effectiveCols = Math.Max(2, effectiveCols);
-                    SetColumns(effectiveCols);
+                    ApplyGridColumns(effectiveCols);
                 }
                 else
                 {
@@ -1003,7 +1309,7 @@ namespace DNSChangerApp
             int cols = (int)Math.Round(availableWidth / (e.NewValue + 8.0));
             cols = Math.Clamp(cols, 2, 5);
 
-            SetColumns(cols);
+            SetPreferredColumns(cols);
         }
 
         private void UpdatePresetButtonHighlight(int activeCols)
@@ -1019,8 +1325,8 @@ namespace DNSChangerApp
             if (btn == null) return;
             if (isActive)
             {
-                btn.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1D4ED8"));
-                btn.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3B82F6"));
+                btn.Background = BrushPresetActiveBg;
+                btn.BorderBrush = BrushPresetActiveBorder;
                 btn.Foreground = Brushes.White;
             }
             else
@@ -1033,22 +1339,22 @@ namespace DNSChangerApp
 
         private void BtnPreset5_Click(object sender, RoutedEventArgs e)
         {
-            SetColumns(5);
+            SetPreferredColumns(5);
         }
 
         private void BtnPreset4_Click(object sender, RoutedEventArgs e)
         {
-            SetColumns(4);
+            SetPreferredColumns(4);
         }
 
         private void BtnPreset3_Click(object sender, RoutedEventArgs e)
         {
-            SetColumns(3);
+            SetPreferredColumns(3);
         }
 
         private void BtnPreset2_Click(object sender, RoutedEventArgs e)
         {
-            SetColumns(2);
+            SetPreferredColumns(2);
         }
 
         private void ShowToast(string message, bool isError = false)
